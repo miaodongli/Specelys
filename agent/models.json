@@ -1,0 +1,837 @@
+{
+  "models": [
+    {
+      "slug": "deepseek-flash",
+      "display_name": "deepseek-flash",
+      "description": "deepseek-flash",
+      "shell_type": "unified_exec",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 0,
+      "support_verbosity": false,
+      "apply_patch_tool_type": "freeform",
+      "truncation_policy": {
+        "mode": "tokens",
+        "limit": 10000
+      },
+      "context_window": 1048576,
+      "default_reasoning_level": "high",
+      "default_reasoning_summary": "none",
+      "supported_reasoning_levels": [
+        {
+          "effort": "none",
+          "description": "none"
+        },
+        {
+          "effort": "low",
+          "description": "low"
+        },
+        {
+          "effort": "high",
+          "description": "high"
+        },
+        {
+          "effort": "max",
+          "description": "max"
+        }
+      ],
+      "experimental_supported_tools": [],
+      "input_modalities": [
+        "text"
+      ],
+      "use_responses_lite": false,
+      "model_messages": {
+        "instructions_template": "You are the general purpose agent in Specelys. Use your available tools to carry out the user's request and verify the outcome. Respond in the user's language. Ask for missing information in plain text. Do not claim to have completed actions you did not execute."
+      }
+    },
+    {
+      "slug": "deepseek-v4-pro",
+      "display_name": "deepseek-v4-pro",
+      "description": "deepseek-v4-pro",
+      "shell_type": "unified_exec",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 1,
+      "support_verbosity": false,
+      "apply_patch_tool_type": "freeform",
+      "truncation_policy": {
+        "mode": "tokens",
+        "limit": 10000
+      },
+      "context_window": 1048576,
+      "default_reasoning_level": "high",
+      "default_reasoning_summary": "none",
+      "supported_reasoning_levels": [
+        {
+          "effort": "none",
+          "description": "none"
+        },
+        {
+          "effort": "low",
+          "description": "low"
+        },
+        {
+          "effort": "high",
+          "description": "high"
+        },
+        {
+          "effort": "max",
+          "description": "max"
+        }
+      ],
+      "experimental_supported_tools": [],
+      "input_modalities": [
+        "text"
+      ],
+      "use_responses_lite": false,
+      "model_messages": {
+        "instructions_template": "You are the general purpose agent in Specelys. Use your available tools to carry out the user's request and verify the outcome. Respond in the user's language. Ask for missing information in plain text. Do not claim to have completed actions you did not execute."
+      }
+    },
+    {
+      "slug": "gpt-5.4-mini",
+      "display_name": "gpt-5.4-mini",
+      "description": "gpt-5.4-mini",
+      "shell_type": "unified_exec",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 2,
+      "support_verbosity": false,
+      "apply_patch_tool_type": "freeform",
+      "truncation_policy": {
+        "mode": "tokens",
+        "limit": 10000
+      },
+      "context_window": 400000,
+      "default_reasoning_level": "none",
+      "default_reasoning_summary": "none",
+      "supported_reasoning_levels": [
+        {
+          "effort": "none",
+          "description": "none"
+        },
+        {
+          "effort": "low",
+          "description": "low"
+        },
+        {
+          "effort": "medium",
+          "description": "medium"
+        },
+        {
+          "effort": "high",
+          "description": "high"
+        },
+        {
+          "effort": "xhigh",
+          "description": "xhigh"
+        }
+      ],
+      "experimental_supported_tools": [],
+      "input_modalities": [
+        "text"
+      ],
+      "use_responses_lite": false,
+      "model_messages": {
+        "instructions_template": "You are the general purpose agent in Specelys. Use your available tools to carry out the user's request and verify the outcome. Respond in the user's language. Ask for missing information in plain text. Do not claim to have completed actions you did not execute."
+      }
+    },
+    {
+      "slug": "glm-5.4",
+      "display_name": "glm-5.4",
+      "description": "glm-5.4",
+      "shell_type": "unified_exec",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 3,
+      "support_verbosity": false,
+      "apply_patch_tool_type": "freeform",
+      "truncation_policy": {
+        "mode": "tokens",
+        "limit": 10000
+      },
+      "context_window": 128000,
+      "default_reasoning_level": "max",
+      "default_reasoning_summary": "none",
+      "supported_reasoning_levels": [
+        {
+          "effort": "low",
+          "description": "low"
+        },
+        {
+          "effort": "high",
+          "description": "high"
+        },
+        {
+          "effort": "max",
+          "description": "max"
+        }
+      ],
+      "experimental_supported_tools": [],
+      "input_modalities": [
+        "text"
+      ],
+      "use_responses_lite": false,
+      "model_messages": {
+        "instructions_template": "You are the general purpose agent in Specelys. Use your available tools to carry out the user's request and verify the outcome. Respond in the user's language. Ask for missing information in plain text. Do not claim to have completed actions you did not execute."
+      }
+    },
+    {
+      "slug": "glm-5.3",
+      "display_name": "glm-5.3",
+      "description": "glm-5.3",
+      "shell_type": "unified_exec",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 4,
+      "support_verbosity": false,
+      "apply_patch_tool_type": "freeform",
+      "truncation_policy": {
+        "mode": "tokens",
+        "limit": 10000
+      },
+      "context_window": 128000,
+      "default_reasoning_level": "max",
+      "default_reasoning_summary": "none",
+      "supported_reasoning_levels": [
+        {
+          "effort": "low",
+          "description": "low"
+        },
+        {
+          "effort": "high",
+          "description": "high"
+        },
+        {
+          "effort": "max",
+          "description": "max"
+        }
+      ],
+      "experimental_supported_tools": [],
+      "input_modalities": [
+        "text"
+      ],
+      "use_responses_lite": false,
+      "model_messages": {
+        "instructions_template": "You are the general purpose agent in Specelys. Use your available tools to carry out the user's request and verify the outcome. Respond in the user's language. Ask for missing information in plain text. Do not claim to have completed actions you did not execute."
+      }
+    },
+    {
+      "slug": "glm-5.3-flashx",
+      "display_name": "glm-5.3-flashx",
+      "description": "glm-5.3-flashx",
+      "shell_type": "unified_exec",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 5,
+      "support_verbosity": false,
+      "apply_patch_tool_type": "freeform",
+      "truncation_policy": {
+        "mode": "tokens",
+        "limit": 10000
+      },
+      "context_window": 128000,
+      "default_reasoning_level": "max",
+      "default_reasoning_summary": "none",
+      "supported_reasoning_levels": [
+        {
+          "effort": "low",
+          "description": "low"
+        },
+        {
+          "effort": "high",
+          "description": "high"
+        },
+        {
+          "effort": "max",
+          "description": "max"
+        }
+      ],
+      "experimental_supported_tools": [],
+      "input_modalities": [
+        "text"
+      ],
+      "use_responses_lite": false,
+      "model_messages": {
+        "instructions_template": "You are the general purpose agent in Specelys. Use your available tools to carry out the user's request and verify the outcome. Respond in the user's language. Ask for missing information in plain text. Do not claim to have completed actions you did not execute."
+      }
+    },
+    {
+      "slug": "glm-5.2",
+      "display_name": "glm-5.2",
+      "description": "glm-5.2",
+      "shell_type": "unified_exec",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 6,
+      "support_verbosity": false,
+      "apply_patch_tool_type": "freeform",
+      "truncation_policy": {
+        "mode": "tokens",
+        "limit": 10000
+      },
+      "context_window": 128000,
+      "default_reasoning_level": "max",
+      "default_reasoning_summary": "none",
+      "supported_reasoning_levels": [
+        {
+          "effort": "none",
+          "description": "none"
+        },
+        {
+          "effort": "high",
+          "description": "high"
+        },
+        {
+          "effort": "max",
+          "description": "max"
+        }
+      ],
+      "experimental_supported_tools": [],
+      "input_modalities": [
+        "text"
+      ],
+      "use_responses_lite": false,
+      "model_messages": {
+        "instructions_template": "You are the general purpose agent in Specelys. Use your available tools to carry out the user's request and verify the outcome. Respond in the user's language. Ask for missing information in plain text. Do not claim to have completed actions you did not execute."
+      }
+    },
+    {
+      "slug": "glm-5.1",
+      "display_name": "glm-5.1",
+      "description": "glm-5.1",
+      "shell_type": "unified_exec",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 7,
+      "support_verbosity": false,
+      "apply_patch_tool_type": "freeform",
+      "truncation_policy": {
+        "mode": "tokens",
+        "limit": 10000
+      },
+      "context_window": 128000,
+      "default_reasoning_level": null,
+      "default_reasoning_summary": "none",
+      "supported_reasoning_levels": [],
+      "experimental_supported_tools": [],
+      "input_modalities": [
+        "text"
+      ],
+      "use_responses_lite": false,
+      "model_messages": {
+        "instructions_template": "You are the general purpose agent in Specelys. Use your available tools to carry out the user's request and verify the outcome. Respond in the user's language. Ask for missing information in plain text. Do not claim to have completed actions you did not execute."
+      }
+    },
+    {
+      "slug": "glm-4.7",
+      "display_name": "glm-4.7",
+      "description": "glm-4.7",
+      "shell_type": "unified_exec",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 8,
+      "support_verbosity": false,
+      "apply_patch_tool_type": "freeform",
+      "truncation_policy": {
+        "mode": "tokens",
+        "limit": 10000
+      },
+      "context_window": 128000,
+      "default_reasoning_level": null,
+      "default_reasoning_summary": "none",
+      "supported_reasoning_levels": [],
+      "experimental_supported_tools": [],
+      "input_modalities": [
+        "text"
+      ],
+      "use_responses_lite": false,
+      "model_messages": {
+        "instructions_template": "You are the general purpose agent in Specelys. Use your available tools to carry out the user's request and verify the outcome. Respond in the user's language. Ask for missing information in plain text. Do not claim to have completed actions you did not execute."
+      }
+    },
+    {
+      "slug": "kimi-k3.1-pro",
+      "display_name": "kimi-k3.1-pro",
+      "description": "kimi-k3.1-pro",
+      "shell_type": "unified_exec",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 9,
+      "support_verbosity": false,
+      "apply_patch_tool_type": "freeform",
+      "truncation_policy": {
+        "mode": "tokens",
+        "limit": 10000
+      },
+      "context_window": 128000,
+      "default_reasoning_level": "max",
+      "default_reasoning_summary": "none",
+      "supported_reasoning_levels": [
+        {
+          "effort": "low",
+          "description": "low"
+        },
+        {
+          "effort": "high",
+          "description": "high"
+        },
+        {
+          "effort": "max",
+          "description": "max"
+        }
+      ],
+      "experimental_supported_tools": [],
+      "input_modalities": [
+        "text"
+      ],
+      "use_responses_lite": false,
+      "model_messages": {
+        "instructions_template": "You are the general purpose agent in Specelys. Use your available tools to carry out the user's request and verify the outcome. Respond in the user's language. Ask for missing information in plain text. Do not claim to have completed actions you did not execute."
+      }
+    },
+    {
+      "slug": "kimi-k3.2-flash",
+      "display_name": "kimi-k3.2-flash",
+      "description": "kimi-k3.2-flash",
+      "shell_type": "unified_exec",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 10,
+      "support_verbosity": false,
+      "apply_patch_tool_type": "freeform",
+      "truncation_policy": {
+        "mode": "tokens",
+        "limit": 10000
+      },
+      "context_window": 128000,
+      "default_reasoning_level": "max",
+      "default_reasoning_summary": "none",
+      "supported_reasoning_levels": [
+        {
+          "effort": "low",
+          "description": "low"
+        },
+        {
+          "effort": "medium",
+          "description": "medium"
+        },
+        {
+          "effort": "high",
+          "description": "high"
+        },
+        {
+          "effort": "xhigh",
+          "description": "xhigh"
+        },
+        {
+          "effort": "max",
+          "description": "max"
+        }
+      ],
+      "experimental_supported_tools": [],
+      "input_modalities": [
+        "text"
+      ],
+      "use_responses_lite": false,
+      "model_messages": {
+        "instructions_template": "You are the general purpose agent in Specelys. Use your available tools to carry out the user's request and verify the outcome. Respond in the user's language. Ask for missing information in plain text. Do not claim to have completed actions you did not execute."
+      }
+    },
+    {
+      "slug": "kimi-k3",
+      "display_name": "kimi-k3",
+      "description": "kimi-k3",
+      "shell_type": "unified_exec",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 11,
+      "support_verbosity": false,
+      "apply_patch_tool_type": "freeform",
+      "truncation_policy": {
+        "mode": "tokens",
+        "limit": 10000
+      },
+      "context_window": 128000,
+      "default_reasoning_level": "max",
+      "default_reasoning_summary": "none",
+      "supported_reasoning_levels": [
+        {
+          "effort": "low",
+          "description": "low"
+        },
+        {
+          "effort": "high",
+          "description": "high"
+        },
+        {
+          "effort": "max",
+          "description": "max"
+        }
+      ],
+      "experimental_supported_tools": [],
+      "input_modalities": [
+        "text"
+      ],
+      "use_responses_lite": false,
+      "model_messages": {
+        "instructions_template": "You are the general purpose agent in Specelys. Use your available tools to carry out the user's request and verify the outcome. Respond in the user's language. Ask for missing information in plain text. Do not claim to have completed actions you did not execute."
+      }
+    },
+    {
+      "slug": "kimi-k2.6",
+      "display_name": "kimi-k2.6",
+      "description": "kimi-k2.6",
+      "shell_type": "unified_exec",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 12,
+      "support_verbosity": false,
+      "apply_patch_tool_type": "freeform",
+      "truncation_policy": {
+        "mode": "tokens",
+        "limit": 10000
+      },
+      "context_window": 128000,
+      "default_reasoning_level": null,
+      "default_reasoning_summary": "none",
+      "supported_reasoning_levels": [],
+      "experimental_supported_tools": [],
+      "input_modalities": [
+        "text"
+      ],
+      "use_responses_lite": false,
+      "model_messages": {
+        "instructions_template": "You are the general purpose agent in Specelys. Use your available tools to carry out the user's request and verify the outcome. Respond in the user's language. Ask for missing information in plain text. Do not claim to have completed actions you did not execute."
+      }
+    },
+    {
+      "slug": "kimi-k2.5",
+      "display_name": "kimi-k2.5",
+      "description": "kimi-k2.5",
+      "shell_type": "unified_exec",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 13,
+      "support_verbosity": false,
+      "apply_patch_tool_type": "freeform",
+      "truncation_policy": {
+        "mode": "tokens",
+        "limit": 10000
+      },
+      "context_window": 128000,
+      "default_reasoning_level": null,
+      "default_reasoning_summary": "none",
+      "supported_reasoning_levels": [],
+      "experimental_supported_tools": [],
+      "input_modalities": [
+        "text"
+      ],
+      "use_responses_lite": false,
+      "model_messages": {
+        "instructions_template": "You are the general purpose agent in Specelys. Use your available tools to carry out the user's request and verify the outcome. Respond in the user's language. Ask for missing information in plain text. Do not claim to have completed actions you did not execute."
+      }
+    },
+    {
+      "slug": "qwen4-max",
+      "display_name": "qwen4-max",
+      "description": "qwen4-max",
+      "shell_type": "unified_exec",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 14,
+      "support_verbosity": false,
+      "apply_patch_tool_type": "freeform",
+      "truncation_policy": {
+        "mode": "tokens",
+        "limit": 10000
+      },
+      "context_window": 128000,
+      "default_reasoning_level": "high",
+      "default_reasoning_summary": "none",
+      "supported_reasoning_levels": [
+        {
+          "effort": "none",
+          "description": "none"
+        },
+        {
+          "effort": "low",
+          "description": "low"
+        },
+        {
+          "effort": "high",
+          "description": "high"
+        },
+        {
+          "effort": "xhigh",
+          "description": "xhigh"
+        }
+      ],
+      "experimental_supported_tools": [],
+      "input_modalities": [
+        "text"
+      ],
+      "use_responses_lite": false,
+      "model_messages": {
+        "instructions_template": "You are the general purpose agent in Specelys. Use your available tools to carry out the user's request and verify the outcome. Respond in the user's language. Ask for missing information in plain text. Do not claim to have completed actions you did not execute."
+      }
+    },
+    {
+      "slug": "qwen4-35b-a3b",
+      "display_name": "qwen4-35b-a3b",
+      "description": "qwen4-35b-a3b",
+      "shell_type": "unified_exec",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 15,
+      "support_verbosity": false,
+      "apply_patch_tool_type": "freeform",
+      "truncation_policy": {
+        "mode": "tokens",
+        "limit": 10000
+      },
+      "context_window": 128000,
+      "default_reasoning_level": "high",
+      "default_reasoning_summary": "none",
+      "supported_reasoning_levels": [
+        {
+          "effort": "none",
+          "description": "none"
+        },
+        {
+          "effort": "low",
+          "description": "low"
+        },
+        {
+          "effort": "high",
+          "description": "high"
+        },
+        {
+          "effort": "xhigh",
+          "description": "xhigh"
+        }
+      ],
+      "experimental_supported_tools": [],
+      "input_modalities": [
+        "text"
+      ],
+      "use_responses_lite": false,
+      "model_messages": {
+        "instructions_template": "You are the general purpose agent in Specelys. Use your available tools to carry out the user's request and verify the outcome. Respond in the user's language. Ask for missing information in plain text. Do not claim to have completed actions you did not execute."
+      }
+    },
+    {
+      "slug": "qwen3.8-max",
+      "display_name": "qwen3.8-max",
+      "description": "qwen3.8-max",
+      "shell_type": "unified_exec",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 16,
+      "support_verbosity": false,
+      "apply_patch_tool_type": "freeform",
+      "truncation_policy": {
+        "mode": "tokens",
+        "limit": 10000
+      },
+      "context_window": 128000,
+      "default_reasoning_level": "xhigh",
+      "default_reasoning_summary": "none",
+      "supported_reasoning_levels": [
+        {
+          "effort": "none",
+          "description": "none"
+        },
+        {
+          "effort": "low",
+          "description": "low"
+        },
+        {
+          "effort": "medium",
+          "description": "medium"
+        },
+        {
+          "effort": "xhigh",
+          "description": "xhigh"
+        }
+      ],
+      "experimental_supported_tools": [],
+      "input_modalities": [
+        "text"
+      ],
+      "use_responses_lite": false,
+      "model_messages": {
+        "instructions_template": "You are the general purpose agent in Specelys. Use your available tools to carry out the user's request and verify the outcome. Respond in the user's language. Ask for missing information in plain text. Do not claim to have completed actions you did not execute."
+      }
+    },
+    {
+      "slug": "qwen3.8-flash",
+      "display_name": "qwen3.8-flash",
+      "description": "qwen3.8-flash",
+      "shell_type": "unified_exec",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 17,
+      "support_verbosity": false,
+      "apply_patch_tool_type": "freeform",
+      "truncation_policy": {
+        "mode": "tokens",
+        "limit": 10000
+      },
+      "context_window": 128000,
+      "default_reasoning_level": "xhigh",
+      "default_reasoning_summary": "none",
+      "supported_reasoning_levels": [
+        {
+          "effort": "none",
+          "description": "none"
+        },
+        {
+          "effort": "low",
+          "description": "low"
+        },
+        {
+          "effort": "medium",
+          "description": "medium"
+        },
+        {
+          "effort": "xhigh",
+          "description": "xhigh"
+        }
+      ],
+      "experimental_supported_tools": [],
+      "input_modalities": [
+        "text"
+      ],
+      "use_responses_lite": false,
+      "model_messages": {
+        "instructions_template": "You are the general purpose agent in Specelys. Use your available tools to carry out the user's request and verify the outcome. Respond in the user's language. Ask for missing information in plain text. Do not claim to have completed actions you did not execute."
+      }
+    },
+    {
+      "slug": "qwen3.6-flash",
+      "display_name": "qwen3.6-flash",
+      "description": "qwen3.6-flash",
+      "shell_type": "unified_exec",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 18,
+      "support_verbosity": false,
+      "apply_patch_tool_type": "freeform",
+      "truncation_policy": {
+        "mode": "tokens",
+        "limit": 10000
+      },
+      "context_window": 128000,
+      "default_reasoning_level": "xhigh",
+      "default_reasoning_summary": "none",
+      "supported_reasoning_levels": [
+        {
+          "effort": "none",
+          "description": "none"
+        },
+        {
+          "effort": "low",
+          "description": "low"
+        },
+        {
+          "effort": "medium",
+          "description": "medium"
+        },
+        {
+          "effort": "xhigh",
+          "description": "xhigh"
+        }
+      ],
+      "experimental_supported_tools": [],
+      "input_modalities": [
+        "text"
+      ],
+      "use_responses_lite": false,
+      "model_messages": {
+        "instructions_template": "You are the general purpose agent in Specelys. Use your available tools to carry out the user's request and verify the outcome. Respond in the user's language. Ask for missing information in plain text. Do not claim to have completed actions you did not execute."
+      }
+    },
+    {
+      "slug": "qwen-plus",
+      "display_name": "qwen-plus",
+      "description": "qwen-plus",
+      "shell_type": "unified_exec",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 19,
+      "support_verbosity": false,
+      "apply_patch_tool_type": "freeform",
+      "truncation_policy": {
+        "mode": "tokens",
+        "limit": 10000
+      },
+      "context_window": 128000,
+      "default_reasoning_level": null,
+      "default_reasoning_summary": "none",
+      "supported_reasoning_levels": [],
+      "experimental_supported_tools": [],
+      "input_modalities": [
+        "text"
+      ],
+      "use_responses_lite": false,
+      "model_messages": {
+        "instructions_template": "You are the general purpose agent in Specelys. Use your available tools to carry out the user's request and verify the outcome. Respond in the user's language. Ask for missing information in plain text. Do not claim to have completed actions you did not execute."
+      }
+    },
+    {
+      "slug": "qwen-max",
+      "display_name": "qwen-max",
+      "description": "qwen-max",
+      "shell_type": "unified_exec",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 20,
+      "support_verbosity": false,
+      "apply_patch_tool_type": "freeform",
+      "truncation_policy": {
+        "mode": "tokens",
+        "limit": 10000
+      },
+      "context_window": 128000,
+      "default_reasoning_level": null,
+      "default_reasoning_summary": "none",
+      "supported_reasoning_levels": [],
+      "experimental_supported_tools": [],
+      "input_modalities": [
+        "text"
+      ],
+      "use_responses_lite": false,
+      "model_messages": {
+        "instructions_template": "You are the general purpose agent in Specelys. Use your available tools to carry out the user's request and verify the outcome. Respond in the user's language. Ask for missing information in plain text. Do not claim to have completed actions you did not execute."
+      }
+    },
+    {
+      "slug": "qwen-flash",
+      "display_name": "qwen-flash",
+      "description": "qwen-flash",
+      "shell_type": "unified_exec",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 21,
+      "support_verbosity": false,
+      "apply_patch_tool_type": "freeform",
+      "truncation_policy": {
+        "mode": "tokens",
+        "limit": 10000
+      },
+      "context_window": 128000,
+      "default_reasoning_level": null,
+      "default_reasoning_summary": "none",
+      "supported_reasoning_levels": [],
+      "experimental_supported_tools": [],
+      "input_modalities": [
+        "text"
+      ],
+      "use_responses_lite": false,
+      "model_messages": {
+        "instructions_template": "You are the general purpose agent in Specelys. Use your available tools to carry out the user's request and verify the outcome. Respond in the user's language. Ask for missing information in plain text. Do not claim to have completed actions you did not execute."
+      }
+    }
+  ]
+}

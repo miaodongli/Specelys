@@ -1,0 +1,727 @@
+//! Local transport only. The packaged runtime owns the model and tool loop.
+//! Each browser conversation leases its bridge for one turn at a time.
+use axum::{
+    Json, Router,
+    body::Body,
+    extract::{DefaultBodyLimit, State},
+    http::{StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::post,
+};
+use futures_util::stream;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    convert::Infallible,
+    env, io,
+    os::unix::fs::PermissionsExt,
+    process::Stdio,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines},
+    process::{Child, ChildStdin, ChildStdout, Command},
+    sync::{mpsc, oneshot},
+    time::{sleep, timeout},
+};
+
+const IDLE: Duration = Duration::from_secs(600);
+const ACCOUNT: &str = "@account";
+const ONCE: &str = "@once";
+const MAX_SESSIONS: usize = 8;
+
+pub(crate) struct Bridge {
+    child: Child,
+    // Only unprojected conversations need a bridge-owned directory.
+    // A project workspace is never owned or deleted by this process.
+    temporary_work: Option<tempfile::TempDir>,
+    // A late acknowledgement must not match a steer in the next turn.
+    steer_seq: u64,
+    input: ChildStdin,
+    output: Lines<BufReader<ChildStdout>>,
+}
+
+fn test_endpoint(url: &str) -> bool {
+    // A malformed override must not silently fall through to a paid endpoint.
+    let Some(url) = url.strip_prefix("http://127.0.0.1:") else {
+        return false;
+    };
+    let port = url.strip_suffix("/v1").unwrap_or(url);
+    port.chars().all(|c| c.is_ascii_digit()) && port.parse::<u16>().is_ok_and(|port| port != 0)
+}
+
+impl Bridge {
+    pub(crate) fn launch() -> io::Result<Self> {
+        Self::start(false)
+    }
+
+    fn start(temporary: bool) -> io::Result<Self> {
+        let mut cmd = Command::new(env::var_os("SPS_NODE").ok_or(io::ErrorKind::NotFound)?);
+        cmd.arg(env::var_os("SPS_BRIDGE").ok_or(io::ErrorKind::NotFound)?)
+            .current_dir("/")
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin");
+        if let Some(home) = env::var_os("HOME") {
+            cmd.env("HOME", home);
+        }
+        // Only the local project guard uses this hint. Core receives a clean environment.
+        if let Some(profile) = env::var_os("USERPROFILE") {
+            cmd.env("USERPROFILE", profile);
+        }
+        if let Ok(cwd) = env::current_dir() {
+            cmd.env("SPS_START_DIRECTORY", cwd);
+        }
+        if let Ok(v) = env::var("WSL_INTEROP")
+            && let Some(id) = v
+                .strip_prefix("/run/WSL/")
+                .and_then(|s| s.strip_suffix("_interop"))
+            && id.parse::<u32>().is_ok()
+        {
+            cmd.env("WSL_INTEROP", v);
+        }
+        if let Some(test) = env::var_os("SPS_TEST_RESPONSES_URL") {
+            if !test.to_str().is_some_and(test_endpoint) {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+            cmd.env("SPS_TEST_RESPONSES_URL", test);
+        }
+        let work = temporary
+            .then(|| {
+                tempfile::Builder::new()
+                    .prefix("sps-work-")
+                    .permissions(std::fs::Permissions::from_mode(0o700))
+                    .tempdir()
+            })
+            .transpose()?;
+        if let Some(dir) = &work {
+            cmd.env("SPS_SESSION_WORK", dir.path());
+        }
+        let mut bridge = Self::spawn(cmd)?;
+        bridge.temporary_work = work;
+        Ok(bridge)
+    }
+
+    fn spawn(mut cmd: Command) -> io::Result<Self> {
+        let mut child = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()?;
+        Ok(Self {
+            input: child.stdin.take().expect("piped stdin"),
+            output: BufReader::new(child.stdout.take().expect("piped stdout")).lines(),
+            child,
+            temporary_work: None,
+            steer_seq: 0,
+        })
+    }
+
+    pub(crate) async fn send(&mut self, msg: Value) -> io::Result<()> {
+        self.input.write_all(format!("{msg}\n").as_bytes()).await
+    }
+
+    pub(crate) async fn read(&mut self) -> io::Result<Value> {
+        let line = self
+            .output
+            .next_line()
+            .await?
+            .ok_or(io::ErrorKind::UnexpectedEof)?;
+        Ok(serde_json::from_str(&line)?)
+    }
+
+    // Only used by the one-shot local file endpoint after its JSON header.
+    pub(crate) async fn read_bytes(&mut self, size: usize) -> io::Result<Vec<u8>> {
+        let mut bytes = vec![0u8; size];
+        self.output.get_mut().read_exact(&mut bytes).await?;
+        Ok(bytes)
+    }
+
+    pub(crate) fn retire(self) {
+        // Closing stdin lets the bridge release its own resources before the
+        // kill_on_drop fallback. Runtime shutdown drops the child directly.
+        drop(self.input);
+        let mut child = self.child;
+        let work = self.temporary_work;
+        tokio::spawn(async move {
+            if timeout(Duration::from_secs(2), child.wait()).await.is_err() {
+                let _ = child.kill().await;
+            }
+            if let Some(dir) = work {
+                // Directory cleanup can involve many generated files.
+                let _ = tokio::task::spawn_blocking(move || drop(dir)).await;
+            }
+        });
+    }
+}
+
+enum Control {
+    Report(Receipt),
+    Steer(String, oneshot::Sender<bool>),
+}
+
+enum Slot {
+    Idle(Box<Bridge>, Instant),
+    Busy {
+        control: mpsc::Sender<Control>,
+        calls: HashSet<String>,
+        // Removal sends cancellation by dropping the sender.
+        _stop: oneshot::Sender<()>,
+    },
+}
+
+struct Session {
+    chatgpt: bool,
+    slot: Slot,
+}
+
+type Pool = Arc<Mutex<HashMap<String, Session>>>;
+
+struct Lease {
+    pool: Pool,
+    id: String,
+    control: mpsc::Sender<Control>,
+    incoming: mpsc::Receiver<Control>,
+    stopped: Option<oneshot::Receiver<()>>,
+    bridge: Option<Box<Bridge>>,
+}
+
+fn valid_session(id: &str) -> bool {
+    id.len() == 36
+        && id.bytes().enumerate().all(|(i, byte)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
+}
+
+impl Lease {
+    fn acquire(pool: &Pool, id: &str, chatgpt: bool) -> Result<Self, StatusCode> {
+        let mut sessions = pool.lock().unwrap();
+        if let Some(entry) = sessions.get(id) {
+            if matches!(entry.slot, Slot::Busy { .. }) || entry.chatgpt != chatgpt {
+                return Err(StatusCode::CONFLICT);
+            }
+        } else if id != ACCOUNT
+            && sessions.len() - usize::from(sessions.contains_key(ACCOUNT)) >= MAX_SESSIONS
+        {
+            return Err(StatusCode::TOO_MANY_REQUESTS);
+        }
+        let (stop, stopped) = oneshot::channel();
+        let (control, incoming) = mpsc::channel(16);
+        let slot = Slot::Busy {
+            control: control.clone(),
+            calls: HashSet::new(),
+            _stop: stop,
+        };
+        let old = sessions.insert(id.to_string(), Session { chatgpt, slot });
+        let bridge = match old {
+            Some(Session {
+                slot: Slot::Idle(mut proc, _),
+                ..
+            }) => proc
+                .child
+                .try_wait()
+                .is_ok_and(|s| s.is_none())
+                .then_some(proc),
+            _ => None,
+        };
+        Ok(Self {
+            pool: pool.clone(),
+            id: id.to_owned(),
+            control,
+            incoming,
+            stopped: Some(stopped),
+            bridge,
+        })
+    }
+
+    fn process(&mut self, temporary: bool) -> io::Result<&mut Bridge> {
+        if self.bridge.is_none() {
+            self.bridge = Some(Box::new(Bridge::start(temporary)?));
+        }
+        Ok(self.bridge.as_deref_mut().unwrap())
+    }
+
+    fn register_call(&self, id: &str) -> io::Result<()> {
+        let mut sessions = self.pool.lock().unwrap();
+        if id.is_empty()
+            || sessions
+                .values()
+                .any(|entry| matches!(&entry.slot, Slot::Busy {calls,..} if calls.contains(id)))
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        if let Some(Session {
+            slot: Slot::Busy { control, calls, .. },
+            ..
+        }) = sessions.get_mut(&self.id)
+            && control.same_channel(&self.control)
+        {
+            calls.insert(id.to_owned());
+            return Ok(());
+        }
+        Err(io::ErrorKind::Interrupted.into())
+    }
+
+    fn finish(&mut self, reuse: bool) {
+        let mut sessions = self.pool.lock().unwrap();
+        // Close can race an immediate new turn with the same session id.
+        // Never restore the old process or remove the new owner's slot.
+        if let Some(entry) = sessions.get_mut(&self.id)
+            && let Slot::Busy { control, .. } = &entry.slot
+            && control.same_channel(&self.control)
+        {
+            if reuse
+                && self.id != ONCE
+                && let Some(bridge) = self.bridge.take()
+            {
+                entry.slot = Slot::Idle(bridge, Instant::now());
+            } else {
+                sessions.remove(&self.id);
+            }
+        }
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        self.finish(false);
+        if let Some(bridge) = self.bridge.take() {
+            bridge.retire();
+        }
+    }
+}
+
+fn discard(pool: &Pool, discard_if: impl Fn(&str, &Session) -> bool) {
+    for (_, session) in pool
+        .lock()
+        .unwrap()
+        .extract_if(|id, entry| discard_if(id, entry))
+    {
+        if let Slot::Idle(process, _) = session.slot {
+            process.retire();
+        }
+    }
+}
+
+pub fn routes() -> Router {
+    let pool = Pool::default();
+    let weak = Arc::downgrade(&pool);
+    tokio::spawn(async move {
+        while weak.strong_count() != 0 {
+            sleep(Duration::from_secs(15)).await;
+            if let Some(pool) = weak.upgrade() {
+                discard(
+                    &pool,
+                    |_, session| matches!(&session.slot, Slot::Idle(_, at) if at.elapsed() >= IDLE),
+                );
+            }
+        }
+    });
+    Router::new()
+        .route("/api/agent", post(turn))
+        .route("/api/agent/report", post(report))
+        .route("/api/agent/steer", post(steer))
+        .route("/api/agent/close", post(close))
+        .route("/api/agent/account", post(account))
+        .layer(DefaultBodyLimit::max(48 * 1024))
+        .with_state(pool)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Receipt {
+    id: String,
+    result: Value,
+}
+
+async fn report(State(pool): State<Pool>, Json(reply): Json<Receipt>) -> StatusCode {
+    for entry in pool.lock().unwrap().values_mut() {
+        if let Slot::Busy { control, calls, .. } = &mut entry.slot
+            && calls.contains(&reply.id)
+        {
+            let id = reply.id.clone();
+            if control.try_send(Control::Report(reply)).is_ok() {
+                calls.remove(&id);
+                return StatusCode::NO_CONTENT;
+            }
+            break;
+        }
+    }
+    StatusCode::CONFLICT
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Steer {
+    session: String,
+    text: String,
+}
+
+async fn steer(State(pool): State<Pool>, Json(request): Json<Steer>) -> StatusCode {
+    if !valid_session(&request.session) || request.text.trim().is_empty() {
+        return StatusCode::BAD_REQUEST;
+    }
+    let (send, reply) = oneshot::channel();
+    {
+        let sessions = pool.lock().unwrap();
+        let Some(Session {
+            slot: Slot::Busy { control, .. },
+            ..
+        }) = sessions.get(&request.session)
+        else {
+            return StatusCode::CONFLICT;
+        };
+        if control
+            .try_send(Control::Steer(request.text, send))
+            .is_err()
+        {
+            return StatusCode::CONFLICT;
+        }
+    }
+    if matches!(timeout(Duration::from_secs(15), reply).await, Ok(Ok(true))) {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::CONFLICT
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Close {
+    session: String,
+}
+
+async fn close(State(pool): State<Pool>, Json(request): Json<Close>) -> StatusCode {
+    if !valid_session(&request.session) {
+        return StatusCode::BAD_REQUEST;
+    }
+    discard(&pool, |id, _| id == request.session);
+    StatusCode::NO_CONTENT
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Account {
+    action: String,
+}
+
+async fn account(
+    State(pool): State<Pool>,
+    Json(request): Json<Account>,
+) -> Result<Json<Value>, StatusCode> {
+    let action = request.action.as_str();
+    if !matches!(action, "status" | "login" | "logout" | "cancel") {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let mut lease = Lease::acquire(&pool, ACCOUNT, false)?;
+    let process = lease.process(false).map_err(|_| StatusCode::BAD_GATEWAY)?;
+    let response = timeout(Duration::from_secs(30), async {
+        process
+            .send(json!({"kind":"account","action":action}))
+            .await?;
+        process.read().await
+    })
+    .await
+    .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
+    .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    if response["kind"] != "account" || !response["loggedIn"].is_boolean() {
+        return Err(StatusCode::BAD_GATEWAY);
+    }
+    if matches!(action, "login" | "logout") && response["error"].is_null() {
+        discard(&pool, |_, session| session.chatgpt);
+    }
+    lease.finish(true);
+    let mut public = json!({"kind":"account", "loggedIn":response["loggedIn"]});
+    for name in ["authUrl", "userCode", "error"] {
+        if let Some(s) = response[name].as_str() {
+            public[name] = Value::String(s.to_owned());
+        }
+    }
+    if let Some(pending) = response["pending"].as_bool() {
+        public["pending"] = Value::Bool(pending);
+    }
+    Ok(Json(public))
+}
+
+async fn turn(
+    State(pool): State<Pool>,
+    Json(mut payload): Json<Value>,
+) -> Result<Response, StatusCode> {
+    let Some(fields) = payload.as_object_mut() else {
+        return Err(StatusCode::BAD_REQUEST);
+    };
+    fields.insert("kind".into(), json!("turn"));
+    let id = match payload.get("session") {
+        None => ONCE,
+        Some(Value::String(id)) if valid_session(id) => id,
+        _ => return Err(StatusCode::BAD_REQUEST),
+    };
+    let lease = Lease::acquire(&pool, id, payload["provider"] == "codex")?;
+    let (tx, rx) = mpsc::channel::<String>(16);
+    tokio::spawn(stream_turn(lease, tx, payload));
+    let body = Body::from_stream(stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|s| (Ok::<_, Infallible>(s), rx))
+    }));
+    Ok((
+        [(header::CONTENT_TYPE, "application/x-ndjson; charset=utf-8")],
+        body,
+    )
+        .into_response())
+}
+
+async fn stream_turn(mut lease: Lease, tx: mpsc::Sender<String>, payload: Value) {
+    let stopped = lease.stopped.take().unwrap();
+    let result = tokio::select! {
+        biased;
+        _ = tx.closed() => return,
+        _ = stopped => return,
+        result = timeout(Duration::from_secs(3600), run(&mut lease, &tx, payload)) => result,
+    };
+    let last = match result {
+        Ok(Ok(event)) => {
+            lease.finish(event["kind"] == "answer");
+            event
+        }
+        Ok(Err(_)) => {
+            json!({"kind":"error","text":"助手已断开。已完成的工作台操作保留，请核对后再试。"})
+        }
+        Err(_) => json!({"kind":"error","text":"助手等待超时，工作台仍可手动操作。"}),
+    };
+    drop(lease);
+    let _ = tx.send(format!("{last}\n")).await;
+}
+
+async fn run(lease: &mut Lease, tx: &mpsc::Sender<String>, payload: Value) -> io::Result<Value> {
+    // Always own the projected working directory outside the selected project.
+    // Rust reclaims it with the bridge even on cancellation or abnormal shutdown.
+    lease.process(true)?.send(payload).await?;
+    let mut acks: HashMap<String, oneshot::Sender<bool>> = HashMap::new();
+    loop {
+        let proc = lease.bridge.as_deref_mut().unwrap();
+        tokio::select! {
+            Some(msg) = lease.incoming.recv() => match msg {
+                Control::Report(Receipt {id, result}) => {
+                    proc.send(json!({"kind":"report", "id":id, "result":result})).await?;
+                }
+                Control::Steer(text,reply) => {
+                    if !reply.is_closed() {
+                        acks.retain(|_, pending| !pending.is_closed());
+                        if acks.len() >= 16 {
+                            let _ = reply.send(false);
+                            continue;
+                        }
+                        proc.steer_seq += 1;
+                        let id = format!("steer-{}", proc.steer_seq);
+                        proc.send(json!({"kind":"steer","id":id,"text":text})).await?;
+                        acks.insert(id,reply);
+                    }
+                }
+            },
+            next = proc.read() => {
+                let event = next?;
+                match event["kind"].as_str() {
+                    Some("steered") => {
+                        if let Some(id) = event["id"].as_str()
+                            && let Some(reply) = acks.remove(id) {
+                            let _ = reply.send(event["ok"]==true);
+                        }
+                        continue;
+                    }
+                    Some("answer"|"error") => return Ok(event),
+                    Some("call") => lease.register_call(event["id"].as_str().ok_or(io::ErrorKind::InvalidData)?)?,
+                    // File chunks are one way, from this bridge to its local page.
+                    // They are never tool results or messages back to the model.
+                    Some("artifact") if event["data"].as_str().is_some_and(|data| data.len() <= 128 * 1024) => {}
+                    Some("delta"|"progress"|"shell"|"summary"|"summaryDelta"|"commentary") => {}
+                    _ => return Err(io::ErrorKind::InvalidData.into()),
+                }
+                tx.send(format!("{event}\n")).await.map_err(|_| io::ErrorKind::BrokenPipe)?;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const A: &str = "b0025429-8dd6-4ccc-ba85-b2cb79051a71";
+    const B: &str = "b0025429-8dd6-4ccc-ba85-b2cb79051a72";
+
+    // This child never launches an agent or accesses the network or real credentials.
+    // The turn counter and steering text exercise the bridge lifetime and routing.
+    fn fixture(pool: &Pool, id: &str, chatgpt: bool) {
+        let mut cmd = Command::new("/usr/bin/python3");
+        cmd.env_clear().args([
+            "-I",
+            "-u",
+            "-c",
+            r#"
+import json,sys
+turn = 0
+for line in sys.stdin:
+    event = json.loads(line)
+    kind = event['kind']
+    if kind == 'account':
+        print(json.dumps(dict(kind='account',loggedIn=False,secret='not public')))
+    if kind == 'turn':
+        turn += 1
+        label = event['session']
+        text = ''
+        print(json.dumps(dict(kind='progress', text='running')))
+        print(json.dumps(dict(kind='call', tool='plugin_discover', args={}, id=label)))
+    if kind == 'steer':
+        text = event['text']
+        print(json.dumps(dict(kind='steered', id=event['id'], ok=True)))
+    if kind == 'report':
+        assert event['id'] == label
+        print(json.dumps(dict(kind='delta', text=text)))
+        print(json.dumps(dict(kind='answer', text=text + str(turn))))
+"#,
+        ]);
+        let mut lease = Lease::acquire(pool, id, chatgpt).unwrap();
+        lease.bridge = Some(Box::new(Bridge::spawn(cmd).unwrap()));
+        lease.finish(true);
+    }
+
+    async fn begin(pool: &Pool, id: &str) -> mpsc::Receiver<String> {
+        let lease = Lease::acquire(pool, id, false).unwrap();
+        assert!(lease.bridge.is_some(), "fixture missing");
+        let (tx, mut stream) = mpsc::channel(8);
+        tokio::spawn(stream_turn(lease, tx, json!({"kind":"turn", "session":id})));
+        assert_eq!(event(&mut stream).await["kind"], "progress");
+        assert_eq!(event(&mut stream).await["id"], id);
+        stream
+    }
+
+    async fn event(stream: &mut mpsc::Receiver<String>) -> Value {
+        serde_json::from_str(
+            &timeout(Duration::from_secs(4), stream.recv())
+                .await
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap()
+    }
+
+    async fn receipt(pool: &Pool, id: &str) -> StatusCode {
+        report(
+            State(pool.clone()),
+            Json(Receipt {
+                id: id.into(),
+                result: json!({"ok":true}),
+            }),
+        )
+        .await
+    }
+
+    #[test]
+    fn test_override_only_accepts_literal_loopback_and_sessions_cannot_alias_account() {
+        assert!(test_endpoint("http://127.0.0.1:9012/v1"));
+        for value in [
+            "http://localhost:9012",
+            "http://127.0.0.1:80@remote.invalid",
+            "http://127.0.0.1:65536/",
+            "http://127.0.0.1:0/",
+            "https://remote.invalid",
+        ] {
+            assert!(!test_endpoint(value));
+        }
+        assert!(valid_session(A));
+        for value in [ACCOUNT, ONCE, "", "./foo"] {
+            assert!(!valid_session(value));
+        }
+    }
+
+    #[tokio::test]
+    async fn concurrent_sessions_reuse_their_own_child_and_route_by_call_id() {
+        let pool = Pool::default();
+        fixture(&pool, A, false);
+        fixture(&pool, B, false);
+        let mut a = begin(&pool, A).await;
+        let mut b = begin(&pool, B).await;
+        assert!(matches!(
+            Lease::acquire(&pool, A, false),
+            Err(StatusCode::CONFLICT)
+        ));
+        assert_eq!(receipt(&pool, "no such call").await, StatusCode::CONFLICT);
+        assert_eq!(
+            steer(
+                State(pool.clone()),
+                Json(Steer {
+                    session: A.into(),
+                    text: "continue".into()
+                })
+            )
+            .await,
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(receipt(&pool, B).await, StatusCode::NO_CONTENT);
+        assert_eq!(receipt(&pool, B).await, StatusCode::CONFLICT);
+        assert_eq!(event(&mut b).await["kind"], "delta");
+        assert_eq!(event(&mut b).await["text"], "1");
+        assert_eq!(receipt(&pool, A).await, StatusCode::NO_CONTENT);
+        assert_eq!(event(&mut a).await["text"], "continue");
+        assert_eq!(event(&mut a).await["text"], "continue1");
+        let mut again = begin(&pool, A).await;
+        assert_eq!(receipt(&pool, A).await, StatusCode::NO_CONTENT);
+        assert_eq!(event(&mut again).await["kind"], "delta");
+        assert_eq!(event(&mut again).await["text"], "2");
+    }
+
+    #[tokio::test]
+    async fn explicit_close_or_disconnect_discards_the_pending_call() {
+        let pool = Pool::default();
+        fixture(&pool, A, false);
+        let mut old = begin(&pool, A).await;
+        assert_eq!(
+            close(State(pool.clone()), Json(Close { session: A.into() })).await,
+            StatusCode::NO_CONTENT
+        );
+        fixture(&pool, A, false);
+        assert!(
+            timeout(Duration::from_secs(2), old.recv())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(receipt(&pool, A).await, StatusCode::CONFLICT);
+        // Emptying the browser stream while a call is pending must free the slot.
+        drop(begin(&pool, A).await);
+        timeout(Duration::from_secs(2), async {
+            while pool.lock().unwrap().contains_key(A) {
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(receipt(&pool, A).await, StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn logout_discards_only_subscription_sessions_and_filters_account_fields() {
+        let pool = Pool::default();
+        fixture(&pool, A, true);
+        fixture(&pool, B, false);
+        fixture(&pool, ACCOUNT, false);
+        let result = account(
+            State(pool.clone()),
+            Json(Account {
+                action: "logout".into(),
+            }),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert_eq!(result, json!({"kind":"account","loggedIn":false}));
+        let sessions = pool.lock().unwrap();
+        assert!(!sessions.contains_key(A));
+        assert!(sessions.contains_key(B));
+    }
+}

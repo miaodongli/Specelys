@@ -1,0 +1,259 @@
+.project-files {
+  width: clamp(360px, 28vw, 480px);
+  min-width: 0;
+  flex: none;
+  background: var(--surface);
+  border-inline-start: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  font-size: var(--ui-size);
+  outline: none;
+  isolation: isolate;
+}
+.project-files.showing {
+  width: clamp(440px, 45vw, 920px);
+}
+.project-files.expanded,
+.work .project-files {
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: min(100%, max(740px, 68vw));
+  z-index: 40;
+  box-shadow: -8px 0 40px #0c0c1421;
+}
+.shell .project-files.expanded {
+  width: 100%;
+}
+.file-head,
+.file-trail,
+.file-actions,
+.file-search,
+.file-row,
+.file-count {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.file-head {
+  padding: 10px 12px 8px 16px;
+  min-height: 54px;
+}
+.file-head > div {
+  min-width: 0;
+  flex: 1;
+}
+.file-head b {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.project-files button {
+  color: var(--soft);
+  padding: 7px;
+  min-height: 32px;
+  min-width: 32px;
+}
+.file-head button:hover,
+.file-actions button:hover {
+  color: var(--ink);
+}
+.file-trail {
+  padding: 0 12px 8px;
+  border-bottom: 1px solid var(--line);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.file-trail button {
+  min-width: max-content;
+  padding: 2px 5px;
+  font-size: var(--meta-size);
+}
+.file-trail button:last-child {
+  color: var(--ink);
+}
+.file-trail button svg {
+  font-size: 1em;
+}
+.file-actions,
+.file-search {
+  padding: 8px 12px;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.file-actions button {
+  font-size: var(--sub-size);
+  color: var(--ink);
+}
+.file-actions button:first-child {
+  color: var(--accent);
+}
+.file-search label {
+  flex: 1;
+  min-width: 84px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  background: var(--wash);
+  color: var(--soft);
+  padding: 6px 10px;
+  gap: 8px;
+}
+.file-search label:focus-within {
+  outline: 2px solid var(--accent);
+}
+.file-search input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  background: none;
+  outline: none;
+  padding: 0;
+  color: var(--ink);
+}
+.file-row {
+  min-width: 0;
+  border-radius: 9px;
+  gap: 2px;
+  padding: 2px 4px;
+}
+.file-row:hover {
+  background: var(--wash);
+}
+.file-row .entry-name {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  justify-content: start;
+  gap: 9px;
+  padding: 8px 6px;
+  color: var(--ink);
+}
+.entry-name > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.entry-name > small,
+.entry-name > svg:last-child {
+  margin-left: auto;
+  flex: none;
+  font-size: var(--meta-size);
+  color: var(--soft);
+}
+.entry-name > svg:first-child {
+  color: var(--accent);
+}
+.file-row[aria-current='true'] {
+  background: var(--selected);
+  box-shadow: inset 0 0 0 1px var(--focus);
+}
+.file-count {
+  padding: 8px 12px;
+  justify-content: space-between;
+  font-size: var(--meta-size);
+  color: var(--soft);
+}
+.file-count > span {
+  margin-inline: auto;
+}
+.file-list,
+.file-source,
+.file-image,
+.file-markdown {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--scroll) transparent;
+  padding: 0 10px 14px;
+}
+.file-status {
+  padding: 8px 18px;
+  font-size: var(--sub-size);
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.file-status[role='alert'] {
+  color: var(--warning);
+}
+.file-note {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  text-align: center;
+  padding: 15vh 20px;
+  color: var(--soft);
+  font-size: var(--ui-size);
+}
+.file-note > svg {
+  font-size: 2em;
+}
+.file-source,
+.file-markdown {
+  font-size: var(--answer-size);
+  line-height: 1.7;
+  padding: 18px;
+  overflow-wrap: anywhere;
+}
+.file-markdown .answer {
+  max-width: 72ch;
+  margin-inline: auto;
+}
+.file-source {
+  background: var(--wash);
+  font-family: var(--mono);
+  font-size: var(--code-size);
+  white-space: pre-wrap;
+  tab-size: 4;
+}
+.file-source mark {
+  color: inherit;
+  background: var(--mark);
+  scroll-margin-block: 32px;
+}
+.file-image {
+  display: grid;
+  place-items: center;
+}
+.file-image img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.file-html {
+  border: 0;
+  border-top: 1px solid var(--line);
+  width: 100%;
+  min-height: 0;
+  flex: 1;
+  /* Transparent HTML may use the browser's default black text. Keep the
+     document's own background independent of the surrounding shell. */
+  color-scheme: normal;
+  background: white;
+}
+@media (max-width: 1150px) {
+  .shell .project-files {
+    position: fixed;
+    inset: 0 0 0 auto;
+    z-index: 40;
+    width: min(100%, 510px);
+    box-shadow: -8px 0 36px #0a0a1224;
+  }
+  .shell .project-files.showing {
+    width: min(100%, 740px);
+  }
+  .shell .project-files.expanded {
+    width: 100%;
+  }
+}
+@media (max-width: 600px) {
+  .shell .project-files {
+    width: 100%;
+    border: 0;
+  }
+}

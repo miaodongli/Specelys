@@ -1,0 +1,114 @@
+{
+  "id": "arrows",
+  "name": "Arrow Lab",
+  "description": "绘制、移动、选择和反转矢量箭头。人和 Agent 共用当前画布。",
+  "author": "SPS 示例",
+  "version": "1.0.0",
+  "protocol": {
+    "min": 1,
+    "max": 1
+  },
+  "gui": "index.html",
+  "worker": "run",
+  "permissions": [
+    "input",
+    "output",
+    "compute"
+  ],
+  "operations": [
+    {
+      "id": "add",
+      "title": "绘制箭头",
+      "mode": "action",
+      "description": "在画布上添加箭头。坐标范围为 0–900、0–560。",
+      "input": {
+        "from": "[x,y]",
+        "to": "[x,y]"
+      },
+      "returns": "操作摘要和工程版本"
+    },
+    {
+      "id": "select",
+      "title": "选择箭头",
+      "mode": "action",
+      "description": "指定要操作的箭头编号。",
+      "input": {
+        "id": "integer"
+      },
+      "returns": "操作摘要和工程版本"
+    },
+    {
+      "id": "move",
+      "title": "移动箭头",
+      "mode": "action",
+      "description": "平移当前选中的箭头。",
+      "input": {
+        "dx": "number",
+        "dy": "number"
+      },
+      "returns": "操作摘要和工程版本"
+    },
+    {
+      "id": "reverse",
+      "title": "反转方向",
+      "mode": "action",
+      "description": "仅交换已选箭头的两个端点，不改变位置。",
+      "input": {
+        "target": "selected"
+      },
+      "returns": "操作摘要和工程版本"
+    },
+    {
+      "id": "remove",
+      "title": "删除箭头",
+      "mode": "action",
+      "description": "移除所选箭头。",
+      "input": {},
+      "returns": "操作摘要和工程版本"
+    },
+    {
+      "id": "read",
+      "title": "读取画布",
+      "mode": "read",
+      "description": "返回当前版本、选区和箭头位置。",
+      "input": {
+        "resultId": "已有版本，可选"
+      },
+      "returns": "selected 与 arrows"
+    },
+    {
+      "id": "measure",
+      "title": "计算长度",
+      "mode": "action",
+      "description": "隔离进程核算所有箭头长度。可指定迭代次数复测计算性能。",
+      "input": {
+        "iterations": "1 到 300000000，默认 1"
+      },
+      "returns": "操作摘要和工程版本"
+    },
+    {
+      "id": "new",
+      "title": "新建工程",
+      "mode": "open",
+      "description": "创建空白画布。",
+      "input": {},
+      "returns": "操作摘要和工程版本"
+    },
+    {
+      "id": "open",
+      "title": "打开工程",
+      "mode": "open",
+      "description": "files 指定一个 .arrows.json 文件。",
+      "input": {},
+      "returns": "操作摘要和工程版本"
+    },
+    {
+      "id": "save",
+      "title": "保存工程",
+      "mode": "save",
+      "description": "保存当前画布。请用 .arrows.json 后缀。",
+      "input": {},
+      "returns": "操作摘要和工程版本"
+    }
+  ]
+}

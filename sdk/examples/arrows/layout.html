@@ -1,0 +1,27 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><style>
+*{box-sizing:border-box}
+:root{
+  --paper:var(--sps-color-surface,#fff);--ink:var(--sps-color-text,#243532);
+  --line:var(--sps-color-border,#dce5e2);--active:var(--sps-color-accent,#087669);
+  --wash:var(--sps-color-wash,#f9fbfa);--muted:var(--sps-color-muted,#61716d)
+}
+:root[data-sps-theme="dark"]{color-scheme:dark}
+body{margin:0;height:100vh;font:var(--sps-ui-size,14px) system-ui,sans-serif;color:var(--ink);background:var(--paper);display:flex;flex-direction:column}
+header,footer,nav{display:flex;align-items:center;gap:.65em;padding:.85em 1.4em;flex-wrap:wrap}
+header{border-bottom:1px solid var(--line)}b{font-size:var(--sps-font-size,16px)}
+button,input{font:inherit;color:inherit;background:var(--paper);border-radius:8px;padding:.5em .85em;border:1px solid var(--line)}
+button{cursor:pointer}button:hover{border-color:var(--active)}button:disabled{opacity:.4}
+button.primary{color:var(--sps-color-on-accent,white);background:var(--active);border-color:var(--active)}
+small,label{color:var(--muted);font-size:var(--sps-sub-size,13px)}i{flex:1}
+main{flex:1;min-height:150px;overflow:hidden;margin:0 1.4em;border-radius:14px;border:1px solid var(--line);background:var(--wash)}
+svg{width:100%;height:100%;touch-action:none;cursor:crosshair;user-select:none}
+g[data-id]{cursor:move}svg text{font-size:var(--sps-font-size,15px);pointer-events:none}
+#grid circle{fill:var(--line)}input[type=number]{width:9em;padding:.4em;font-size:var(--sps-meta-size,12px)}
+output{color:var(--active);margin-left:auto;overflow-wrap:anywhere}
+</style><body>
+<header><b>Arrow Lab</b><small>矢量画布</small><i></i><button id="new">新建</button><button id="open">打开</button><input aria-label="工程文件" id="file" type="file" hidden><button id="save" class="primary">保存工程</button></header>
+<nav><button id="reverse">反转方向</button><button id="remove">删除</button><i></i><label>复测次数 <input id="iterations" type="number" min="1" max="300000000" value="1"></label><button id="measure">计算长度</button></nav>
+<main><svg viewBox="0 0 900 560" aria-label="矢量画布">
+<defs><pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="10" cy="10" r="1.1" fill="#b8c9c4"/></pattern></defs>
+<rect width="900" height="560" fill="url(#grid)"/><g id="drawing"></g></svg></main>
+<footer><small id="status">空白处拖动画箭头，拖动已有箭头可移动</small><output></output></footer>

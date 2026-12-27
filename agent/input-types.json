@@ -1,0 +1,233 @@
+{
+  "formats": [
+    {
+      "name": "XPS",
+      "ext": [
+        "vms",
+        "vgd",
+        "vgp",
+        "npl"
+      ],
+      "names": "(?:^|[^a-z])(?:xps|avantage|c\\s*1s|o\\s*1s|n\\s*1s)(?:[^a-z]|$)|光电子",
+      "headers": "binding[ _-]*energy|kinetic[ _-]*energy|结合能|动能|\\bev\\b"
+    },
+    {
+      "name": "FTIR",
+      "ext": [
+        "spa",
+        "spg",
+        "srs",
+        "sbm"
+      ],
+      "names": "(?:^|[^a-z])(?:ftir|ft-ir|atr|ir|drifts)(?:[^a-z]|$)|红外",
+      "headers": "infrared|\\bftir\\b|红外|(?:wave[ _-]?number|波数|cm\\s*(?:\\^?-1|⁻¹)).*(?:transmittance|透过率|吸光度|absorbance)",
+      "intervals": [
+        [
+          400,
+          4000
+        ]
+      ],
+      "fallback": "wave[ _-]?number|波数|cm\\s*(?:\\^?-1|⁻¹)"
+    },
+    {
+      "name": "¹H NMR",
+      "ext": [],
+      "names": "(?:1\\s*h|h1|¹h|proton)[-_ ]*nmr|氢谱|核磁氢",
+      "headers": "(?:1\\s*h|h1|¹h|proton)[-_ ]*nmr|氢谱",
+      "intervals": [
+        [
+          0,
+          12
+        ]
+      ],
+      "parent": "NMR"
+    },
+    {
+      "name": "¹³C NMR",
+      "ext": [],
+      "names": "(?:13\\s*c|c13|¹³c)[-_ ]*nmr|碳谱|核磁碳",
+      "headers": "(?:13\\s*c|c13|¹³c)[-_ ]*nmr|碳谱",
+      "intervals": [
+        [
+          0,
+          220
+        ],
+        [
+          0,
+          200
+        ]
+      ],
+      "parent": "NMR"
+    },
+    {
+      "name": "NMR",
+      "ext": [
+        "fid",
+        "ser",
+        "ft1",
+        "ft2",
+        "nmr",
+        "ucsf",
+        "dx2"
+      ],
+      "names": "\\bnmr|nmr\\b|核磁|^fid$|^ser$|^acqus?$",
+      "headers": "chemical shift|化学位移|\\bppm\\b|\\bnmr\\b"
+    },
+    {
+      "name": "Raman",
+      "ext": [
+        "wdf"
+      ],
+      "names": "raman|拉曼",
+      "headers": "raman|拉曼|振动位移"
+    },
+    {
+      "name": "XRD",
+      "ext": [
+        "xrdml",
+        "uxd",
+        "ras",
+        "rasx",
+        "gsa",
+        "pcr"
+      ],
+      "names": "(?:^|[^a-z])(?:xrd|pxrd|waxs|saxs)(?:[^a-z]|$)|衍射",
+      "headers": "2\\s*(?:theta|θ)|two theta|衍射角"
+    },
+    {
+      "name": "UV-Vis",
+      "ext": [
+        "spcuv"
+      ],
+      "names": "ultraviolet|uv[-_ ]?vis|紫外",
+      "headers": "wavelength.*(?:abs|trans)|波长.*(?:吸光|透过)"
+    },
+    {
+      "name": "荧光光谱",
+      "ext": [],
+      "names": "fluorescence|荧光|^pl[-_. ]",
+      "headers": "emission|excitation|发射波长|激发波长"
+    },
+    {
+      "name": "质谱",
+      "ext": [
+        "mzml",
+        "mzxml",
+        "mgf",
+        "mzdata",
+        "wiff",
+        "mzid",
+        "imzml",
+        "mz5"
+      ],
+      "names": "质谱|lc[-_ ]?ms|gc[-_ ]?ms|maldi",
+      "headers": "m/z|质荷比|mass spectr"
+    },
+    {
+      "name": "色谱",
+      "ext": [
+        "ch",
+        "chrom"
+      ],
+      "names": "色谱|hplc|uplc|chromatogra",
+      "headers": "retention[ _-]*time|保留时间"
+    },
+    {
+      "name": "电化学阻抗",
+      "ext": [
+        "z",
+        "zview"
+      ],
+      "names": "\\beis\\b|阻抗",
+      "headers": "impedance|zreal|zre\\b|zim\\b|阻抗"
+    },
+    {
+      "name": "电化学",
+      "ext": [
+        "mpt",
+        "mpr",
+        "dta"
+      ],
+      "names": "电化学|voltammo|(?:^|[^a-z])(?:cv|lsv|gcd)(?:[^a-z]|$)",
+      "headers": "potential.*current|电位.*电流"
+    },
+    {
+      "name": "热分析",
+      "ext": [
+        "ngb",
+        "tga",
+        "dsc"
+      ],
+      "names": "热重|差示扫描|(?:^|[^a-z])(?:tga|dsc|dtg|sta)(?:[^a-z]|$)",
+      "headers": "heat flow|热流|temperature.*mass"
+    },
+    {
+      "name": "气体吸附",
+      "ext": [
+        "aif"
+      ],
+      "names": "比表面积|气体吸附|(?:^|[^a-z])(?:bet|bjh)(?:[^a-z]|$)",
+      "headers": "relative pressure|相对压力|p/p0"
+    },
+    {
+      "name": "显微成像",
+      "ext": [
+        "dm3",
+        "dm4",
+        "nd2",
+        "czi",
+        "lif",
+        "oib",
+        "oif",
+        "emd",
+        "serem",
+        "svs"
+      ],
+      "names": "显微|电镜|(?:^|[^a-z])(?:sem|tem|afm|stem)(?:[^a-z]|$)",
+      "headers": "pixel size|像素尺寸"
+    },
+    {
+      "name": "晶体结构",
+      "ext": [
+        "cif",
+        "mcif",
+        "res",
+        "ins"
+      ],
+      "names": "晶体结构",
+      "headers": "crystal structure"
+    },
+    {
+      "name": "力学测试",
+      "ext": [],
+      "names": "应力应变|拉伸|stress[- ]?strain",
+      "headers": "stress.*strain|strain.*stress|应力.*应变|应变.*应力"
+    },
+    {
+      "name": "电子顺磁共振",
+      "ext": [],
+      "names": "(?:^|[^a-z])(?:epr|esr)(?:[^a-z]|$)|顺磁共振",
+      "headers": "field\\s*[\\[(](?:mt|g|gauss)|磁场.*(?:mt|gauss)"
+    },
+    {
+      "name": "X 射线吸收",
+      "ext": [
+        "xdi"
+      ],
+      "names": "(?:^|[^a-z])(?:xas|xanes|exafs)(?:[^a-z]|$)|射线吸收",
+      "headers": "xanes|exafs|x-ray absorption"
+    },
+    {
+      "name": "元素分析",
+      "ext": [],
+      "names": "icp[-_ ]?(?:ms|oes)|xrf|元素分析",
+      "headers": "element.*concentration|浓度.*元素"
+    },
+    {
+      "name": "圆二色谱",
+      "ext": [],
+      "names": "circular dichroism|圆二色",
+      "headers": "ellipticity|椭圆度"
+    }
+  ]
+}

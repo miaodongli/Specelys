@@ -1,0 +1,127 @@
+// Line transport only. One backend-owned bridge per conversation or login.
+import { once } from 'node:events'
+import { createInterface } from 'node:readline'
+import { connections, savedCredential, credentialId, modelCapabilities } from './connections.mjs'
+import { library, prepareContext, persistOutput, projectFile } from './library.mjs'
+import { models, PublicError } from './runtime.mjs'
+import { Account } from './account.mjs'
+import { Session, publicMessage } from './session.mjs'
+
+process.umask(0o077)
+const lines = createInterface({ input: process.stdin, crlfDelay: Infinity })
+// Keep large local outputs bounded by the pipe, even when the page is slow.
+let draining
+function emit(payload) {
+  if (!process.stdout.write(JSON.stringify(payload) + '\n'))
+    draining ??= once(process.stdout, 'drain').then(() => {
+      draining = undefined
+    }, shutdown)
+  return draining
+}
+const session = new Session(emit)
+const account = new Account()
+async function receive(m) {
+  switch (m.kind) {
+    // One-shot bridge. Only a checked, complete snapshot follows the JSON
+    // header. These bytes never enter a model stream or the chat library.
+    case 'project-file': {
+      try {
+        const bytes = await projectFile(m.data)
+        await emit({ kind: m.kind, size: bytes.length })
+        process.stdout.write(bytes)
+      } catch (e) {
+        emit({ kind: m.kind, error: e instanceof PublicError ? e.message : '本机文件读取失败。' })
+      }
+      break
+    }
+    case 'connections':
+    case 'persist':
+    case 'library': {
+      try {
+        const data =
+          m.kind === 'connections'
+            ? await connections(m.data)
+            : m.kind === 'persist'
+              ? persistOutput(m.data)
+              : library(m.data)
+        emit({ kind: m.kind, data })
+      } catch (e) {
+        emit({
+          kind: m.kind,
+          data: {
+            error:
+              e instanceof PublicError ? e.message : '本机存储操作失败，请检查可用空间和目录权限。',
+          },
+        })
+      }
+      break
+    }
+    case 'account': {
+      try {
+        emit({ kind: 'account', ...(await account.request(m.action)) })
+      } catch (error) {
+        emit({ kind: 'account', loggedIn: false, error: publicMessage(error) })
+      }
+      break
+    }
+    case 'turn': {
+      // Never allow a browser to choose a runtime directory or inject model history.
+      // Keys come from the local vault and stay out of the UI and chat records.
+      const identity = await credentialId(m.provider)
+      const ctx = prepareContext(m, identity)
+      // Only the local catalog can authorize a per-turn effort.
+      Object.assign(ctx, modelCapabilities(m.provider, m.model || models[m.provider]))
+      if (
+        session.config &&
+        (session.binding !== identity ||
+          session.context?.work !== ctx.work ||
+          session.context?.workIdentity !== ctx.workIdentity ||
+          session.context?.conversationId !== ctx.conversationId)
+      )
+        throw new PublicError('服务、账号或项目已更换，请重新发起对话。')
+      let key
+      if (process.env.SPS_TEST_RESPONSES_URL && m.key === 'sps-local-fixture') key = m.key
+      else if (m.provider !== 'codex') {
+        if (!identity) throw new PublicError('请在设置中接入 API 密钥。')
+        if (session.config) key = session.config.key
+        else {
+          const row = await savedCredential(m.provider)
+          if (row?.id !== identity) throw new PublicError('密钥已更换，请重试。')
+          key = row.key
+          if (row.baseUrl) ctx.baseUrl = row.baseUrl
+        }
+      }
+      session.binding = identity
+      await session.turn({ ...m, key }, ctx)
+      break
+    }
+    case 'report':
+      session.report(m)
+      break
+    case 'steer': {
+      const ok = await session.steer(m.text).catch(() => false)
+      emit({ kind: 'steered', id: m.id, ok })
+      break
+    }
+    default:
+      throw Error()
+  }
+}
+function shutdown() {
+  session.close()
+  account.close()
+  process.exit(0)
+}
+lines.on('line', (line) => {
+  let m
+  try {
+    m = JSON.parse(line)
+  } catch {
+    shutdown()
+    return
+  }
+  receive(m).catch((error) => emit({ kind: 'error', text: publicMessage(error) }))
+})
+lines.once('close', shutdown)
+process.once('SIGTERM', shutdown)
+process.stdout.once('error', shutdown)

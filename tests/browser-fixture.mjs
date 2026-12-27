@@ -1,0 +1,176 @@
+// Test service only. Loopback provider, production SPS launcher and package.
+import { observe } from './worker-observer.mjs'
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import {
+  copyFileSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+  realpathSync,
+  mkdtempSync,
+} from 'node:fs'
+import { dirname, join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { randomUUID } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
+const [, , cli, catalog, port = '0', seed] = process.argv
+const entry = realpathSync(cli)
+const binary = dirname(entry)
+const version = JSON.parse(readFileSync(join(binary, '../package.json'))).version
+assert(readFileSync(join(binary, 'sps-server')).includes('SPS_TEST_RESPONSES_URL'))
+assert(readFileSync(join(binary, '../agent/runtime.mjs'), 'utf8').includes('sps-local-fixture'))
+const local = join(process.cwd(), '.sps-test')
+mkdirSync(local, { recursive: true, mode: 0o700 })
+const home = mkdtempSync(join(local, 'browser-'))
+// Optional synthetic library for local upgrade tests. Always copy into the disposable home.
+if (seed) {
+  mkdirSync(join(home, '.specelys'), { recursive: true, mode: 0o700 })
+  copyFileSync(seed, join(home, '.specelys/library.sqlite'))
+}
+const project = join(home, 'lab')
+mkdirSync(project)
+mkdirSync(join(project, 'results'))
+writeFileSync(join(project, 'source.txt'), 'SPS FILE ' + randomUUID())
+const event = (obj) => console.log(JSON.stringify(obj))
+const queue = []
+let observation,
+  count = 0,
+  waiting,
+  app,
+  stopping = false
+const fixture = createServer(async (req, res) => {
+  try {
+    assert.equal(req.headers.authorization, 'Bearer sps-local-fixture')
+    if (req.method === 'GET') {
+      const ids =
+        req.url === '/models'
+          ? ['deepseek-flash', 'deepseek-pro']
+          : req.url === '/v1/models'
+            ? ['gpt-5.4-mini', 'gpt-5.4']
+            : ['lab/test']
+      res
+        .writeHead(200, { 'content-type': 'application/json' })
+        .end(JSON.stringify({ data: ids.map((id) => ({ id })) }))
+      return
+    }
+    assert(req.url.endsWith('/responses'))
+    let raw = ''
+    for await (const bytes of req) raw += bytes
+    const body = JSON.parse(raw)
+    const step = queue.shift()
+    assert(step, 'Unexpected model call')
+    const n = ++count,
+      id = 'resp_' + n
+    const last = body.input.filter((e) => e.type === 'function_call_output').at(-1)
+    event({
+      type: 'model',
+      n,
+      model: body.model,
+      effort: body.reasoning?.effort,
+      tools: body.tools.map((t) => t.name),
+      input: body.input.filter((x) => x.role === 'user').map((x) => x.content),
+      receipt: last?.output,
+      tool: step.name || 'answer',
+    })
+    writeFileSync(join(home, 'request-' + n + '.json'), JSON.stringify(body))
+    if (step.args?.params?.resultId === '@last')
+      step.args.params.resultId = JSON.parse(last.output).resultId
+    if (step.hold) {
+      event({ type: 'hold', n })
+      await Promise.race([
+        new Promise((resolve) => {
+          waiting = resolve
+        }),
+        delay(30000, null, { ref: false }),
+      ])
+    }
+    const item = step.name
+      ? {
+          type: 'function_call',
+          id: 'fc_' + n,
+          name: step.name,
+          call_id: 'call_' + n,
+          arguments: JSON.stringify(step.args),
+        }
+      : {
+          type: 'message',
+          role: 'assistant',
+          id: 'msg_' + n,
+          status: 'completed',
+          content: [{ type: 'output_text', text: step.text }],
+        }
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    for (const value of [
+      { type: 'response.created', response: { id, status: 'in_progress' } },
+      { type: 'response.output_item.added', output_index: 0, item },
+      { type: 'response.output_item.done', output_index: 0, item },
+      { type: 'response.completed', response: { id, status: 'completed', output: [item] } },
+    ])
+      res.write('data: ' + JSON.stringify(value) + '\n\n')
+    res.end()
+  } catch (e) {
+    event({ type: 'failure', error: String(e) })
+    res.writeHead(400).end()
+  }
+})
+fixture.listen(0, '127.0.0.1')
+await once(fixture, 'listening')
+const input = createInterface({ input: process.stdin })
+function stop() {
+  stopping = true
+  app?.kill('SIGTERM')
+}
+input.on('line', (line) => {
+  const message = JSON.parse(line)
+  if (message.observe) {
+    observation = observe(app.pid, home)
+    event({ type: 'observing' })
+  }
+  if (message.workers) event({ type: 'workers', ...observation() })
+  if (message.queue) {
+    queue.push(...message.queue)
+    event({ type: 'queued' })
+  }
+  if (message.restart) app?.kill('SIGTERM')
+  if (message.stop) stop()
+  if (message.release) waiting?.()
+})
+input.once('close', stop)
+setTimeout(stop, 600000).unref()
+do {
+  app = spawn(entry, ['web', '--no-open'], {
+    stdio: ['ignore', 'pipe', 'inherit'],
+    env: {
+      PATH: dirname(process.execPath) + ':/usr/bin:/bin',
+      HOME: home,
+      LANG: 'C.UTF-8',
+      ...(port === 'default' ? {} : { SPS_PORT: port }),
+      ...(catalog ? { SPS_PLUGIN_CATALOG: catalog } : {}),
+      SPS_TEST_RESPONSES_URL: 'http://127.0.0.1:' + fixture.address().port,
+    },
+  })
+  const ended = once(app, 'exit')
+  for await (const line of createInterface({ input: app.stdout })) {
+    const url = line.match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0]
+    if (url) {
+      assert(!line.includes('复用'))
+      event({ type: 'ready', url, project, home, pid: app.pid, version })
+    }
+  }
+  const [exit] = await ended
+  if (exit && !stopping) {
+    event({ type: 'failure', error: 'SPS exited ' + exit })
+    break
+  }
+  if (!stopping) {
+    event({ type: 'closed' })
+    await delay(180)
+  }
+} while (!stopping)
+fixture.close()
+fixture.closeAllConnections()
+input.close()
+process.stdin.destroy()

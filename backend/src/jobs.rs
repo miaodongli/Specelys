@@ -1,0 +1,198 @@
+//! A worker sees only copies of explicitly submitted inputs. The project is
+//! never mounted. File delivery is a separate user/agent-requested operation.
+use crate::{
+    ApiError,
+    isolation::{Workspace, open_output},
+    local,
+    plugins::{self, INVALID, IO, Result},
+};
+use axum::{Json, extract::Multipart, http::StatusCode};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{Read, Write},
+    time::Duration,
+};
+use tokio::time::{sleep, timeout};
+pub const LIMIT: usize = 128 * 1024 * 1024;
+const FAILURE: ApiError = ApiError(
+    StatusCode::BAD_GATEWAY,
+    "插件进程异常退出或结果不完整。原工程已保留。",
+);
+const DENIED: ApiError = ApiError(StatusCode::FORBIDDEN, "该插件没有声明这项操作或权限。");
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Request {
+    id: String,
+    generation: String,
+    operation: String,
+    instance: String,
+    document: String,
+    job: String,
+    #[serde(default)]
+    files: Vec<String>,
+    params: Option<Value>,
+    project_id: Option<String>,
+    output: Option<String>,
+    expected: Option<String>,
+}
+fn key(s: &str) -> bool {
+    s.len() == 36 && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+}
+async fn parse(form: &mut Multipart) -> Result<(Request, fs::File)> {
+    let field = form
+        .next_field()
+        .await
+        .map_err(|_| INVALID)?
+        .ok_or(INVALID)?;
+    if field.name() != Some("request") {
+        return Err(INVALID);
+    }
+    let req: Request =
+        serde_json::from_slice(&field.bytes().await.map_err(|_| INVALID)?).map_err(|_| INVALID)?;
+    if !key(&req.instance)
+        || !key(&req.document)
+        || !key(&req.job)
+        || req.files.len() > 512
+        || req.files.iter().any(|s| {
+            s.is_empty()
+                || s.len() > 512
+                || s.contains(['/', '\\'])
+                || s.chars().any(char::is_control)
+        })
+    {
+        return Err(INVALID);
+    }
+    let lease = plugins::lease(&req.id, false)?;
+    Ok((req, lease))
+}
+async fn part(form: &mut Multipart, mut file: fs::File) -> Result<()> {
+    let mut f = form
+        .next_field()
+        .await
+        .map_err(|_| INVALID)?
+        .ok_or(INVALID)?;
+    if f.name() != Some("file") {
+        return Err(INVALID);
+    }
+    while let Some(chunk) = f.chunk().await.map_err(|_| INVALID)? {
+        file.write_all(&chunk).map_err(|_| IO)?
+    }
+    Ok(())
+}
+// A rejected multipart request can still have a body in flight. Draining
+// the bounded stream allows the caller to receive the original status code
+// instead of racing an early connection reset. Rejected bytes never hit disk.
+async fn finish(form: &mut Multipart, response: Result<Json<Value>>) -> Result<Json<Value>> {
+    if response.is_err() {
+        let _ = timeout(Duration::from_secs(2), async {
+            while let Ok(Some(mut field)) = form.next_field().await {
+                while let Ok(Some(_)) = field.chunk().await {}
+            }
+        })
+        .await;
+    }
+    response
+}
+pub async fn run(mut form: Multipart) -> Result<Json<Value>> {
+    let result = compute(&mut form).await;
+    finish(&mut form, result).await
+}
+async fn compute(form: &mut Multipart) -> Result<Json<Value>> {
+    let (req, _guard) = parse(form).await?;
+    let (dir, m) = plugins::active(&req.id, &req.generation)?;
+    if !m.permits("compute")
+        || (!req.files.is_empty() && !m.permits("input"))
+        || !m.operations.iter().any(|op| op.id == req.operation)
+        || req.output.is_some()
+        || req.project_id.is_some()
+    {
+        return Err(DENIED);
+    }
+    let job = Workspace::create().map_err(|_| IO)?;
+    for i in 0..req.files.len() {
+        let file = fs::File::create_new(job.path().join(format!("input-{i}"))).map_err(|_| IO)?;
+        part(form, file).await?;
+    }
+    if form.next_field().await.map_err(|_| INVALID)?.is_some() {
+        return Err(INVALID);
+    }
+    let request = json!({"operation":req.operation,"params":req.params,"files":req.files,"instance":req.instance,"document":req.document,"job":req.job});
+    fs::write(
+        job.path().join("request.json"),
+        serde_json::to_vec(&request).map_err(|_| INVALID)?,
+    )
+    .map_err(|_| IO)?;
+    let outcome = timeout(Duration::from_secs(300), async {
+        let mut worker = job.start(&dir, &[] as &[&str]).map_err(|_| {
+            ApiError(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "无法启动隔离环境，插件未运行。",
+            )
+        })?;
+        let receipt = loop {
+            if let Some(receipt) = worker.poll().map_err(|_| FAILURE)? {
+                break receipt;
+            }
+            sleep(Duration::from_millis(20)).await;
+        };
+        if !receipt.status.success() {
+            return Err(FAILURE);
+        }
+        // Diagnostics are bounded locally. Never echo arbitrary stderr into the Agent.
+        drop((receipt.stdout, receipt.stderr));
+        let mut bytes = Vec::new();
+        open_output(&job.path().join("response.json"))
+            .map_err(|_| FAILURE)?
+            .take((LIMIT + 1) as u64)
+            .read_to_end(&mut bytes)
+            .map_err(|_| IO)?;
+        if bytes.len() > LIMIT {
+            return Err(FAILURE);
+        }
+        let result: Value = serde_json::from_slice(&bytes).map_err(|_| FAILURE)?;
+        if !result.is_object() {
+            return Err(FAILURE);
+        }
+        Ok(Json(result))
+    })
+    .await;
+    job.close().map_err(|_| IO)?;
+    outcome.map_err(|_| ApiError(StatusCode::GATEWAY_TIMEOUT, "计算超时，已停止此任务。"))?
+}
+pub async fn save(mut form: Multipart) -> Result<Json<Value>> {
+    let result = persist(&mut form).await;
+    finish(&mut form, result).await
+}
+async fn persist(form: &mut Multipart) -> Result<Json<Value>> {
+    let (req, _guard) = parse(form).await?;
+    let (_, m) = plugins::active(&req.id, &req.generation)?;
+    if !m.permits("output")
+        || !m
+            .operations
+            .iter()
+            .any(|op| op.id == req.operation && matches!(op.mode.as_str(), "save" | "export"))
+    {
+        return Err(DENIED);
+    }
+    let area = Workspace::create().map_err(|_| IO)?;
+    let tmp = area.path().join("result");
+    let mut output = fs::OpenOptions::new();
+    use std::os::unix::fs::OpenOptionsExt;
+    let writer = output
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)
+        .map_err(|_| IO)?;
+    part(form, writer).await?;
+    if form.next_field().await.map_err(|_| INVALID)?.is_some() {
+        return Err(INVALID);
+    }
+    let info =
+        json!({"source":tmp,"projectId":req.project_id,"path":req.output,"expected":req.expected});
+    let result = local::invoke("persist", info).await.map_err(|_| IO);
+    area.close().map_err(|_| IO)?;
+    result
+}

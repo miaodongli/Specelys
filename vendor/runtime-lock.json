@@ -1,0 +1,45 @@
+{
+  "version": "0.180.0",
+  "commit": "cc8ab2ea5654c15673ca3095fee461c88429a0c3",
+  "target": "x86_64-unknown-linux-musl",
+  "variant": "codex-app-server",
+  "archive": {
+    "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-app-server-package-x86_64-unknown-linux-musl.tar.zst",
+    "bytes": 111345017,
+    "sha256": "f1965d8cc3266d8b40a5e05bd81ce153434e4cc29bb431664a64e325c958e236"
+  },
+  "files": {
+    "bin/codex-app-server": "05cae16f659b69f0e5f2c485c332f7b10e93bb4bc055cb7bf82d7f2dc1f0c313",
+    "bin/codex-code-mode-host": "0f34515a9fffcbf43532ad3ef2cd5bee2bdebba5c153e53763e71ed9b1ea0902",
+    "bin/codex-exec-server": "1100c0f0c6e0b4cb0fdde3fd253da7725f6008470078c55ef95e15b23036405a",
+    "codex-path/rg": "a60f4ad2206cb0234c077d9789231fd8a0f9895ff2e2dbbb3d2c944dc14b2613",
+    "codex-resources/bwrap": "91a245ea678a7ae642f383a22576c3c476d0d6d3e2321a553f3ed8d4d487ed74",
+    "codex-package.json": "ee8037724b7850ce3901567e6aff0136ea00ec95d5ef074342237fd4b30bdd6e"
+  },
+  "licenses": {
+    "LICENSE": {
+      "source": "https://raw.githubusercontent.com/openai/codex/cc8ab2ea5654c15673ca3095fee461c88429a0c3/LICENSE",
+      "sha256": "d17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc"
+    },
+    "NOTICE": {
+      "source": "https://raw.githubusercontent.com/openai/codex/cc8ab2ea5654c15673ca3095fee461c88429a0c3/NOTICE",
+      "sha256": "9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915"
+    },
+    "bubblewrap-LICENSE": {
+      "source": "https://raw.githubusercontent.com/openai/codex/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/vendor/bubblewrap/COPYING",
+      "sha256": "b7993225104d90ddd8024fd838faf300bea5e83d91203eab98e29512acebd69c"
+    },
+    "ripgrep-COPYING": {
+      "source": "https://raw.githubusercontent.com/BurntSushi/ripgrep/669cb4c755db20b26c3af3d923c042ae224c7496/COPYING",
+      "sha256": "01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f"
+    },
+    "ripgrep-LICENSE-MIT": {
+      "source": "https://raw.githubusercontent.com/BurntSushi/ripgrep/669cb4c755db20b26c3af3d923c042ae224c7496/LICENSE-MIT",
+      "sha256": "0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f"
+    },
+    "ripgrep-UNLICENSE": {
+      "source": "https://raw.githubusercontent.com/BurntSushi/ripgrep/669cb4c755db20b26c3af3d923c042ae224c7496/UNLICENSE",
+      "sha256": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c"
+    }
+  }
+}

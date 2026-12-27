@@ -1,0 +1,47 @@
+{
+  "name": "specelys",
+  "version": "0.15.0-local.3",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "SPS 本机科研工作台 · 项目、对话与独立插件",
+  "type": "module",
+  "bin": {
+    "sps": "bin/sps.mjs"
+  },
+  "files": [
+    "bin/sps.mjs",
+    "bin/sps-server",
+    "web-dist",
+    "agent/*.mjs",
+    "agent/*.json",
+    "vendor"
+  ],
+  "engines": {
+    "node": ">=22.18"
+  },
+  "os": [
+    "linux"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "scripts": {
+    "build:web": "tsc -p web && vite build web --outDir ../web-dist --emptyOutDir",
+    "build:backend": "cargo build --manifest-path backend/Cargo.toml --release --locked && install -m755 backend/target/release/sps-server bin/sps-server",
+    "build": "npm run build:web && npm run build:backend",
+    "test": "node --test tests/*.test.mjs",
+    "prepack": "npm run verify:runtime && npm run build",
+    "prepare:runtime": "node scripts/runtime.mjs prepare",
+    "verify:runtime": "node scripts/runtime.mjs verify"
+  },
+  "devDependencies": {
+    "@phosphor-icons/react": "2.1.10",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "marked": "18.0.11",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "5.9.3",
+    "vite": "8.4.2"
+  }
+}
