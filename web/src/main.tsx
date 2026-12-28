@@ -36,14 +36,15 @@ import {
 } from '@phosphor-icons/react'
 import './lifecycle'
 import './style.css'
-import { usePlugins, type Plugin } from './plugins'
+import { ApprovalCard, ModePicker, PermissionPanel, usePermissions } from './Permissions'
+import { usePlugins, forProject, type Plugin } from './plugins'
 import { PluginIcon } from './PluginIcon'
 import { Workbench, Frames, Decision } from './Workbench'
 import { Desk } from './desk'
 import { Dialog, Help } from './Panels'
 import { loadAppearance, subscribeAppearance } from './appearance'
 import { ModelPicker } from './ModelPicker'
-import { Answer } from './Answer'
+import { Answer } from './LazyAnswer'
 import { PaneDivider } from './PaneDivider'
 import { Activity } from './Activity'
 import { isActivity, promptIndices, shellTag } from './activities'
@@ -64,12 +65,16 @@ import {
   type Replay,
 } from './Conversation'
 import './conversation.css'
+import { LabPaper } from './brand/LabPaper'
+import { LabCat } from './brand/LabCat'
+import './brand/lab.css'
 
 const ModelPanel = lazy(() => import('./ModelPanel'))
 const Marketplace = lazy(() => import('./Marketplace'))
 const Research = lazy(() => import('./Research'))
 const ProjectFiles = lazy(() => import('./ProjectFiles'))
-type Panel = 'model' | 'help' | 'project' | 'library' | 'research' | null
+type Panel =
+  'model' | 'help' | 'project' | 'library' | 'research' | 'permissions' | 'external' | null
 type Action = 'dialog' | 'work' | 'hub' | 'market'
 function Icon({
   title,
@@ -135,6 +140,19 @@ function App() {
   const { choice: settings, services, thread, project: activeProject, append: msg } = notebook
   const { projectId, id: conversationId, messages } = thread
   const task = taskFor(conversationId, projectId)
+  const policy = usePermissions(projectId, retireTasks)
+  function retireTasks(ids: string[]) {
+    for (const id of ids) {
+      const turn = tasks.current.get(id)
+      if (!turn) continue
+      if (turn.queued.length) turn.draft = [turn.draft, ...turn.queued].filter(Boolean).join('\n')
+      turn.cancel()
+      turn.disconnect()
+    }
+    refresh()
+  }
+  const latestPlugins = useRef(store.plugins)
+  latestPlugins.current = store.plugins
   task.projectId = projectId
   const { draft: text, events, queued, progress, partial, error } = task
   const busy = task.request ? 'agent' : null
@@ -178,7 +196,7 @@ function App() {
   const work = page === 'work',
     side = work && chat && !focus
   const active = desk.current(activeProject)
-  const state = (): Control => desk.context(store.plugins, activeProject)
+  const state = (): Control => desk.context(latestPlugins.current, activeProject)
   desk.rerender = () => redraw((n) => n + 1)
   desk.alert = report
   desk.reveal = () => {
@@ -254,7 +272,7 @@ function App() {
     void store.refresh()
   }
   async function startTool(plugin: Plugin, project = activeProject) {
-    if (!plugin.enabled) return market(plugin.id)
+    if (!forProject(plugin, project?.id)) return market(plugin.id)
     if (!project) {
       openAfterPick.current = plugin
       setPanel('project')
@@ -489,6 +507,7 @@ function App() {
     task.session ??= crypto.randomUUID()
     const ctrl = (task.request = new AbortController())
     task.error = ''
+    task.completed = false
     if (!pending) task.draft = ''
     if (foreground()) selectTab('chat')
     task.progress = lastThinking.current = nextThinking(lastThinking.current)
@@ -501,7 +520,15 @@ function App() {
       if (p && call.tool === 'plugin_call') task.inUse.add(p)
       const label = call.tool === 'plugin_discover' ? '查询插件' : p + ' · ' + call.args.operation
       record(label)
-      const result = await desk.call(activeProject, call, ctrl.signal, observed, foreground)
+      task.running++
+      refresh()
+      let result: Receipt
+      try {
+        result = await desk.call(activeProject, call, ctrl.signal, observed, foreground)
+      } finally {
+        task.running = Math.max(0, task.running - 1)
+        refresh()
+      }
       if (call.tool === 'plugin_call' && !ctrl.signal.aborted) {
         const note = label + ' · ' + (result.summary || result.code)
         record(note)
@@ -552,10 +579,49 @@ function App() {
           } else task.record(event.text)
           if (foreground()) refresh()
         },
+        async (event) => {
+          if (task.request !== ctrl || ctrl.signal.aborted) return
+          if (event.kind === 'registry') {
+            observed.delete(event.plugin)
+            await store.changed()
+            const note = event.label + ' · ' + event.plugin
+            record(note)
+            await msg({ role: 'tool', text: note })
+            refresh()
+            return
+          }
+          if (event.kind === 'released') {
+            task.release(event.id)
+            refresh()
+            return
+          }
+          if (event.kind === 'reserve') {
+            try {
+              const release = await desk.reserve(event.details.plugin)
+              if (task.request !== ctrl || ctrl.signal.aborted) {
+                release()
+                return
+              }
+              task.locks.set(event.id, release)
+              return { locked: true }
+            } catch {
+              return { locked: false }
+            }
+          }
+          if (foreground() && work) {
+            selectTab('chat')
+            expand(true)
+          }
+          return new Promise<object | undefined>((resolve) => {
+            task.approvals.set(event.id, { message: event, resolve })
+            refresh()
+          })
+        },
       )
       ctrl.signal.throwIfAborted()
       task.partial = ''
       success = await msg({ role: 'agent', text: answer })
+      task.completed = success
       if (foreground())
         task.idle = {
           expires: Date.now() + idleMs,
@@ -589,117 +655,164 @@ function App() {
   function model() {
     if (!locked && !busy) setPanel('model')
   }
+  const pendingApproval = task.approvals.values().next().value
   const composer = (
-    <div className="composer">
-      {!!queued.length && (
-        <button
-          className="text"
-          onClick={() => {
-            type(queued.join('\n'))
-            enqueue([])
+    <>
+      {pendingApproval && (
+        <ApprovalCard
+          key={pendingApproval.message.id}
+          message={pendingApproval.message}
+          count={task.approvals.size}
+          answer={(choice) => {
+            if (task.request?.signal.aborted || !task.approvals.delete(pendingApproval.message.id))
+              return
+            pendingApproval.resolve({ choice })
+            refresh()
           }}
-        >
-          已排队 {queued.length} 条 · 取回编辑
-        </button>
+        />
       )}
-      <textarea
-        aria-label="给 Agent 发送消息"
-        ref={box}
-        disabled={restoring || notebook.loading}
-        rows={side || messages.length ? 1 : 2}
-        value={text}
-        maxLength={2400}
-        onChange={(e) => type(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
-            e.preventDefault()
-            void submit()
+      <div className="composer">
+        <LabCat
+          state={
+            pendingApproval
+              ? 'waiting_approval'
+              : busy
+                ? task.running || task.preparing
+                  ? 'running'
+                  : 'thinking'
+                : task.error || messages.at(-1)?.role === 'error'
+                  ? 'error'
+                  : task.completed
+                    ? 'completed'
+                    : 'idle'
           }
-        }}
-        placeholder={
-          busy
-            ? '引导当前任务，或排队稍后发送…'
-            : active
-              ? '继续操作 ' + active.plugin.name + '，或直接提问…'
-              : '告诉我接下来要做什么'
-        }
-      />
-      <div className="bar">
-        <QuickMenu title="项目与工具" icon={<Plus />}>
-          <button onClick={openFiles} disabled={!activeProject && locked}>
-            <FolderOpen />
-            {activeProject ? '浏览项目文件' : '选择项目文件夹'}
-          </button>
-          <button onClick={workbench}>
-            <SquaresFour />
-            打开工作台
-          </button>
-          <button onClick={() => market()} disabled={restoring || notebook.loading}>
-            <Plugs />
-            浏览插件市场
-          </button>
-        </QuickMenu>
-        {active && (
-          <button className="text" onClick={() => navigate('work')}>
-            {active.plugin.name}
-          </button>
-        )}
-        {busy && !!text.trim() && (
+        />
+        {!!queued.length && (
           <button
             className="text"
             onClick={() => {
-              enqueue((q) => [...q, text.trim()])
-              type('')
+              type(queued.join('\n'))
+              enqueue([])
             }}
           >
-            排队
+            已排队 {queued.length} 条 · 取回编辑
           </button>
         )}
-        <div className="grow" />
-        <ModelPicker
-          services={services}
-          choice={settings}
-          choose={notebook.choose}
-          tune={notebook.tune}
-          refreshing={notebook.refreshing}
-          disabled={locked || !!busy}
-          settings={anyBusy ? undefined : model}
+        <textarea
+          aria-label="给 Agent 发送消息"
+          ref={box}
+          disabled={restoring || notebook.loading}
+          rows={side || messages.length ? 1 : 2}
+          value={text}
+          maxLength={2400}
+          onChange={(e) => type(e.target.value)}
+          onKeyDown={(e) => {
+            if (
+              e.key === 'Enter' &&
+              !e.shiftKey &&
+              !e.nativeEvent.isComposing &&
+              e.keyCode !== 229
+            ) {
+              e.preventDefault()
+              void submit()
+            }
+          }}
+          placeholder={
+            busy
+              ? '引导当前任务，或排队稍后发送…'
+              : active
+                ? '继续操作 ' + active.plugin.name + '，或直接提问…'
+                : '告诉我接下来要做什么'
+          }
         />
-        {busy === 'agent' && !!text.trim() && (
-          <button
-            className="send"
-            aria-label="引导本轮"
-            title="引导本轮"
-            disabled={sending}
-            onClick={() => void submit()}
-          >
-            <ArrowUp weight="bold" />
-          </button>
-        )}
-        {busy ? (
-          <button
-            className="send stop"
-            aria-label="停止"
-            title="停止"
-            onClick={() => {
-              task.cancel()
-              refresh()
-            }}
-          >
-            <Square weight="fill" />
-          </button>
-        ) : (
-          <button
-            className="send"
-            aria-label="发送"
-            disabled={!text.trim() || notebook.loading}
-            onClick={() => void submit()}
-          >
-            <ArrowUp weight="bold" />
-          </button>
-        )}
+        <div className="bar">
+          <QuickMenu title="项目与工具" icon={<Plus />}>
+            <button onClick={openFiles} disabled={!activeProject && locked}>
+              <FolderOpen />
+              {activeProject ? '浏览项目文件' : '选择项目文件夹'}
+            </button>
+            {activeProject && (
+              <button disabled={!!busy || locked} onClick={() => setPanel('external')}>
+                <Folders />
+                引用外部资源
+              </button>
+            )}
+            <button onClick={workbench}>
+              <SquaresFour />
+              打开工作台
+            </button>
+            <button onClick={() => market()} disabled={restoring || notebook.loading}>
+              <Plugs />
+              浏览插件市场
+            </button>
+          </QuickMenu>
+          <ModePicker
+            policy={policy}
+            disabled={!!busy || locked}
+            settings={() => setPanel('permissions')}
+          />
+          {active && (
+            <button className="text" onClick={() => navigate('work')}>
+              {active.plugin.name}
+            </button>
+          )}
+          {busy && !!text.trim() && (
+            <button
+              className="text"
+              onClick={() => {
+                enqueue((q) => [...q, text.trim()])
+                type('')
+              }}
+            >
+              排队
+            </button>
+          )}
+          <div className="grow" />
+          <ModelPicker
+            services={services}
+            choice={settings}
+            choose={notebook.choose}
+            tune={notebook.tune}
+            refreshing={notebook.refreshing}
+            disabled={locked || !!busy}
+            settings={anyBusy ? undefined : model}
+          />
+          {busy === 'agent' && !!text.trim() && (
+            <button
+              className="send"
+              aria-label="引导本轮"
+              title="引导本轮"
+              disabled={sending}
+              onClick={() => void submit()}
+            >
+              <ArrowUp weight="bold" />
+            </button>
+          )}
+          {busy ? (
+            <button
+              className="send stop"
+              aria-label="停止"
+              title="停止"
+              onClick={() => {
+                task.cancel()
+                refresh()
+              }}
+            >
+              <Square weight="fill" />
+            </button>
+          ) : (
+            <button
+              className="send"
+              aria-label="发送"
+              disabled={!text.trim() || notebook.loading}
+              onClick={() => void submit()}
+            >
+              <ArrowUp weight="bold" />
+            </button>
+          )}
+        </div>
       </div>
-    </div>
+    </>
   )
   const prompts = useMemo(() => promptIndices(messages), [messages])
   const chatLog = (
@@ -757,7 +870,7 @@ function App() {
                   <Answer text={partial} />
                 </div>
               )}
-              {busy === 'agent' && !partial && (
+              {busy === 'agent' && !partial && !pendingApproval && (
                 <div className="thinking" role="status">
                   <CircleNotch className="spin" />
                   {task.preparing ? '正在准备项目文件' : progress}
@@ -918,9 +1031,12 @@ function App() {
           <Suspense fallback={null}>
             <Marketplace
               {...store}
-              onAction={async (id, action) => {
+              project={activeProject}
+              onAction={async (id, action, scope, digest, disabled) => {
                 try {
-                  return await desk.manage(id, () => store.onAction(id, action))
+                  return await desk.manage(id, () =>
+                    store.onAction(id, action, scope, digest, disabled),
+                  )
                 } catch (e) {
                   report(fail(e, false))
                   return false
@@ -935,7 +1051,7 @@ function App() {
           </Suspense>
         ) : page === 'hub' ? (
           <Workbench
-            plugins={store.plugins}
+            plugins={store.plugins.filter((p) => forProject(p, projectId))}
             loading={store.loading || notebook.loading}
             error={store.error || error}
             desk={desk}
@@ -947,6 +1063,7 @@ function App() {
           />
         ) : !work ? (
           <div className={'home' + (newChat ? ' welcome' : '')}>
+            {newChat && <LabPaper />}
             <div className="bar homeTop">
               <ProjectMenu
                 project={activeProject}
@@ -993,7 +1110,7 @@ function App() {
                     expand(true)
                   }}
                 >
-                  <PluginIcon id={active.plugin.id} />
+                  <PluginIcon plugin={active.plugin} compact />
                   {active.plugin.name}
                   <ArrowRight />
                 </button>
@@ -1111,6 +1228,21 @@ function App() {
             </Icon>
           </div>
         )}
+        {panel === 'external' && (
+          <ProjectDialog
+            close={() => setPanel(null)}
+            reference={{
+              projects: notebook.projects.filter((p) => p.id !== projectId),
+              select: (path) => {
+                if (/[\r\n"“”「」]/.test(path) || path.length + text.length + 4 > 2400)
+                  throw Error('路径过长或含有引号，请选择其他位置。')
+                type((text ? text + ' ' : '') + '"' + path + '" ')
+                setPanel(null)
+                requestAnimationFrame(() => box.current?.focus())
+              },
+            }}
+          />
+        )}
         {panel === 'project' && (
           <ProjectDialog
             close={() => {
@@ -1164,9 +1296,17 @@ function App() {
           </Suspense>
         )}
         {panel === 'help' && <Help close={() => setPanel(null)} folder={folder} />}
+        {panel === 'permissions' && (
+          <Dialog title="管理权限" close={() => setPanel(null)}>
+            <PermissionPanel policy={policy} project={activeProject?.name || '独立对话'} />
+          </Dialog>
+        )}
         {panel === 'model' && (
           <Suspense fallback={null}>
             <ModelPanel
+              permissions={
+                <PermissionPanel policy={policy} project={activeProject?.name || '独立对话'} />
+              }
               services={services}
               preferred={settings?.provider}
               storage={notebook.storage}

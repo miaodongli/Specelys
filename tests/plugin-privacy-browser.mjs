@@ -34,10 +34,17 @@ await run(async ({ page, btn, info, project, connect, submit, models, shot, send
   const before = readdirSync(root).sort()
   await project()
   await connect('OpenAI API')
+  if (process.env.SPS_CHECK_AUTONOMOUS === '1') {
+    await btn('权限模式 · 自动审批').click()
+    await page.getByRole('button', { name: /^自主执行 在已委托范围内连续操作/ }).click()
+    await btn('权限模式 · 自主执行').waitFor()
+    console.log('Verified autonomous mode in this isolated project.')
+  }
   await btn('插件').click()
   for (const plugin of ['GhostXPS', 'GhostFTIR']) {
     await btn(plugin).click()
     await btn('安装').click()
+    await btn('安装并启用').click({ timeout: 48000 })
     await btn('打开工作台').waitFor({ state: 'visible', timeout: 50000 })
     if (plugin === 'GhostXPS') await btn('返回插件市场').click()
   }

@@ -29,7 +29,12 @@ await run(async ({ page, btn, info, project, connect, submit, shot, models, rest
     'exec_command',
     'plugin_call',
     'plugin_discover',
+    'plugin_inspect',
+    'plugin_install',
+    'plugin_manage',
+    'plugin_search',
     'research',
+    'resource_access',
     'view_image',
     'write_stdin',
   ]

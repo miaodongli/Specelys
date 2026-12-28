@@ -153,12 +153,14 @@ export function metadata(ws, parts, visit) {
     pinnedDirectory(ws, fd, parts)
     const dev = stat(ws.fd).dev
     for (const name of readdirSync(fdPath(fd))) {
-      visit(name, () => {
+      visit(name, (onFile) => {
         const item = lstatSync(fdPath(fd, name), { bigint: true })
         if (item.dev !== dev) return
         if (item.isDirectory()) return { name, kind: 'directory' }
-        if (item.isFile() && item.nlink === 1n)
+        if (item.isFile() && item.nlink === 1n) {
+          onFile?.(item)
           return { name, kind: 'file', size: Number(item.size) }
+        }
       })
     }
     pinnedDirectory(ws, fd, parts)
@@ -390,5 +392,17 @@ export function removeCopy(ws, path) {
     if (e.code !== 'ENOENT') throw e
   } finally {
     if (parent !== undefined && parent !== ws.fd) closeSync(parent)
+  }
+}
+
+export function guardEnvironment(ws, parts, markers) {
+  for (let n = 0; n <= parts.length; n++) {
+    const fd = descend(ws.fd, parts.slice(0, n))
+    try {
+      pinnedDirectory(ws, fd, parts.slice(0, n))
+      if (marked(fd, markers)) throw new ArtifactError('environment_root')
+    } finally {
+      if (fd !== ws.fd) closeSync(fd)
+    }
   }
 }

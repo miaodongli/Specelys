@@ -1,5 +1,6 @@
 //! The catalog is external. Installed manifests remain usable when it is absent.
 //! The GUI and jobs must present the exact activation that granted access.
+mod dispatch;
 use crate::integrity::digest;
 use crate::{
     ApiError,
@@ -11,10 +12,12 @@ use crate::{
 use axum::{
     Json,
     body::Bytes,
-    extract::Path as UrlPath,
+    extract::{Path as UrlPath, Query},
     http::{StatusCode, header},
     response::Html,
 };
+pub(crate) use dispatch::host;
+pub use dispatch::{icon, preview};
 use flate2::bufread::GzDecoder;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -255,15 +258,47 @@ struct Installed {
     enabled: bool,
     generation: String,
     digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    projects: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    manifest_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gui_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    worker_hash: Option<String>,
+}
+impl Installed {
+    fn permits(&self, project: Option<&str>) -> bool {
+        self.projects
+            .as_ref()
+            .is_none_or(|ids| project.is_some_and(|id| ids.iter().any(|p| p == id)))
+    }
+}
+fn valid_project(id: &str) -> bool {
+    id.len() == 36
+        && id.bytes().enumerate().all(|(i, x)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                x == b'-'
+            } else {
+                x.is_ascii_hexdigit()
+            }
+        })
+}
+#[derive(Deserialize, Default)]
+pub struct Scope {
+    project: Option<String>,
+    digest: Option<String>,
+    #[serde(default)]
+    disabled: bool,
 }
 fn installed(dir: &Path, id: &str) -> Option<Installed> {
     if !valid_id(id) || !dir.symlink_metadata().ok()?.is_dir() {
         return None;
     }
-    let rec: Installed = serde_json::from_slice(&read_file(&dir.join(MARKER), 4096)?).ok()?;
+    let rec: Installed = serde_json::from_slice(&read_file(&dir.join(MARKER), 32 << 10)?).ok()?;
     (rec.id == id && version(&rec.version).is_some() && rec.generation.len() == 32).then_some(rec)
 }
-pub fn active(id: &str, generation: &str) -> Result<(PathBuf, Manifest)> {
+pub fn active(id: &str, generation: &str, project: Option<&str>) -> Result<(PathBuf, Manifest)> {
     if !valid_id(id) {
         return Err(INVALID);
     }
@@ -272,11 +307,31 @@ pub fn active(id: &str, generation: &str) -> Result<(PathBuf, Manifest)> {
     if !rec.enabled || rec.generation != generation {
         return Err(STALE);
     }
+    if !rec.permits(project) {
+        return Err(ApiError(StatusCode::FORBIDDEN, "当前项目没有启用此插件。"));
+    }
+    if let Some(expected) = rec.manifest_hash
+        && digest(&read_file(&dir.join("sps.json"), 512 << 10).ok_or(MANIFEST)?) != expected
+    {
+        return Err(STALE);
+    }
     let manifest = Manifest::load(&dir)?;
     if manifest.id != id || manifest.version != rec.version {
         return Err(STALE);
     }
     Ok((dir, manifest))
+}
+pub(crate) async fn verify_worker(dir: &Path, id: &str) -> Result<()> {
+    if let Some(expected) = installed(dir, id).ok_or(STALE)?.worker_hash {
+        let path = dir.join("run");
+        let found = tokio::task::spawn_blocking(move || files::worker_identity(&path))
+            .await
+            .map_err(|_| IO)?;
+        if found.as_ref() != Some(&expected) {
+            return Err(STALE);
+        }
+    }
+    Ok(())
 }
 pub async fn status() -> Json<Value> {
     let market = catalog();
@@ -308,6 +363,9 @@ pub async fn status() -> Json<Value> {
             out["installedVersion"] = json!(rec.version);
             out["enabled"] = json!(rec.enabled && manifest.is_some());
             out["generation"] = json!(rec.generation);
+            out["projects"] = json!(rec.projects);
+            out["digest"] = json!(rec.digest);
+            out["artwork"] = json!(dispatch::artwork(&entry.path()).is_some());
             out["broken"] = json!(manifest.is_none());
             out["update"] = json!(
                 market
@@ -326,14 +384,23 @@ pub async fn status() -> Json<Value> {
 }
 pub async fn describe(
     UrlPath((id, generation)): UrlPath<(String, String)>,
+    Query(scope): Query<Scope>,
 ) -> Result<Json<Manifest>> {
     let _guard = lease(&id, false)?;
-    Ok(Json(active(&id, &generation)?.1))
+    Ok(Json(active(&id, &generation, scope.project.as_deref())?.1))
 }
-pub async fn gui(UrlPath((id, generation)): UrlPath<(String, String)>) -> Result<Html<String>> {
+pub async fn gui(
+    UrlPath((id, generation)): UrlPath<(String, String)>,
+    Query(scope): Query<Scope>,
+) -> Result<Html<String>> {
     let _guard = lease(&id, false)?;
-    let (dir, _) = active(&id, &generation)?;
+    let (dir, _) = active(&id, &generation, scope.project.as_deref())?;
     let bytes = read_file(&dir.join("index.html"), 16 << 20).ok_or(MANIFEST)?;
+    if let Some(expected) = installed(&dir, &id).ok_or(STALE)?.gui_hash
+        && digest(&bytes) != expected
+    {
+        return Err(STALE);
+    }
     Ok(Html(String::from_utf8(bytes).map_err(|_| MANIFEST)?))
 }
 #[derive(Deserialize)]
@@ -344,6 +411,9 @@ enum Action {
     Enable,
     Disable,
     Uninstall,
+    Include,
+    Exclude,
+    All,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -352,6 +422,9 @@ pub struct Mutation {
     action: Action,
     generation: Option<String>,
     sha256: Option<String>,
+    project: Option<String>,
+    #[serde(default)]
+    disabled: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -381,10 +454,19 @@ pub async fn manage(Json(change): Json<Mutation>) -> Result<Json<Value>> {
         .map_err(|_| IO)??;
     Ok(status().await)
 }
-pub async fn import(bytes: Bytes) -> Result<Json<Value>> {
-    tokio::task::spawn_blocking(move || install(&bytes, None, None))
-        .await
-        .map_err(|_| IO)??;
+pub async fn import(Query(scope): Query<Scope>, bytes: Bytes) -> Result<Json<Value>> {
+    tokio::task::spawn_blocking(move || {
+        if scope
+            .digest
+            .as_ref()
+            .is_some_and(|hash| *hash != digest(&bytes))
+        {
+            return Err(STALE);
+        }
+        stage(&bytes, None)?.commit(None, scope.project, scope.disabled, || true)
+    })
+    .await
+    .map_err(|_| IO)??;
     Ok(status().await)
 }
 impl Mutation {
@@ -397,7 +479,12 @@ impl Mutation {
             {
                 return Err(STALE);
             }
-            return install(&p.verified()?, Some(&p), self.generation);
+            return stage(&p.verified()?, Some(&p))?.commit(
+                self.generation,
+                self.project,
+                self.disabled,
+                || true,
+            );
         }
         let _guard = lease(id, true)?;
         let base = root(false)?;
@@ -411,7 +498,45 @@ impl Mutation {
             fs::rename(&dir, trash.path().join("contents")).map_err(|_| IO)?;
             return trash.close().map_err(|_| IO);
         }
-        rec.enabled = matches!(self.action, Action::Enable);
+        if matches!(self.action, Action::Include | Action::Exclude) {
+            let project = self.project.filter(|p| valid_project(p)).ok_or(INVALID)?;
+            if matches!(self.action, Action::Include) {
+                let ids = rec.projects.get_or_insert_default();
+                if !ids.contains(&project) {
+                    if ids.len() >= 512 {
+                        return Err(INVALID);
+                    }
+                    ids.push(project);
+                }
+                rec.enabled = true;
+            } else {
+                let ids = rec.projects.as_mut().ok_or(INVALID)?;
+                ids.retain(|p| p != &project);
+                if ids.is_empty() {
+                    rec.enabled = false;
+                }
+            }
+        } else if matches!(self.action, Action::All) {
+            rec.projects = None;
+            rec.enabled = true;
+        } else {
+            rec.enabled = matches!(self.action, Action::Enable);
+            if rec.enabled
+                && let Some(project) = self.project
+            {
+                if !valid_project(&project) {
+                    return Err(INVALID);
+                }
+                if let Some(ids) = &mut rec.projects
+                    && !ids.contains(&project)
+                {
+                    if ids.len() >= 512 {
+                        return Err(INVALID);
+                    }
+                    ids.push(project)
+                }
+            }
+        }
         if rec.enabled {
             let m = Manifest::load(&dir)?;
             if m.id != *id || m.version != rec.version {
@@ -422,7 +547,14 @@ impl Mutation {
         save_state(&dir, &rec)
     }
 }
-fn install(bytes: &[u8], pkg: Option<&Package>, update: Option<String>) -> Result<()> {
+struct Stage {
+    temp: Scratch,
+    manifest: Manifest,
+    digest: String,
+    gui_hash: String,
+    worker_hash: Option<String>,
+}
+fn stage(bytes: &[u8], pkg: Option<&Package>) -> Result<Stage> {
     let base = root(true)?;
     let temp = Scratch::new(&base, scratch::PACKAGE).map_err(|_| IO)?;
     let child = temp.path().join("contents");
@@ -438,37 +570,76 @@ fn install(bytes: &[u8], pkg: Option<&Package>, update: Option<String>) -> Resul
     {
         return Err(PACKAGE);
     }
-    let _guard = lease(&m.id, true)?;
-    let dir = base.join(&m.id);
-    let mut enabled = true;
-    if dir.symlink_metadata().is_ok() {
-        let rec = installed(&dir, &m.id).ok_or(UNMANAGED)?;
-        if update.is_none() {
-            return Err(ApiError(
-                StatusCode::CONFLICT,
-                "该插件已安装，请通过市场更新，或先卸载旧版本。",
-            ));
+    let worker_hash = if m.permits("compute") {
+        Some(files::worker_identity(&child.join("run")).ok_or(MANIFEST)?)
+    } else {
+        None
+    };
+    Ok(Stage {
+        worker_hash,
+        temp,
+        manifest: m,
+        digest: digest(bytes),
+        gui_hash: digest(&gui),
+    })
+}
+impl Stage {
+    fn commit(
+        self,
+        update: Option<String>,
+        project: Option<String>,
+        disabled: bool,
+        active: impl Fn() -> bool,
+    ) -> Result<()> {
+        if project.as_ref().is_some_and(|p| !valid_project(p)) {
+            return Err(INVALID);
         }
-        if update.as_deref() != Some(&rec.generation)
-            || version(&m.version) <= version(&rec.version)
-        {
+        let m = self.manifest;
+        let child = self.temp.path().join("contents");
+        let base = root(false)?;
+        let mut projects = project.map(|p| vec![p]);
+        let _guard = lease(&m.id, true)?;
+        let dir = base.join(&m.id);
+        let mut enabled = !disabled;
+        if dir.symlink_metadata().is_ok() {
+            let rec = installed(&dir, &m.id).ok_or(UNMANAGED)?;
+            if update.is_none() {
+                return Err(ApiError(
+                    StatusCode::CONFLICT,
+                    "该插件已安装，请通过市场更新，或先卸载旧版本。",
+                ));
+            }
+            if update.as_deref() != Some(&rec.generation)
+                || version(&m.version) <= version(&rec.version)
+            {
+                return Err(STALE);
+            }
+            enabled = rec.enabled;
+            projects = rec.projects;
+        } else if update.is_some() {
             return Err(STALE);
         }
-        enabled = rec.enabled;
-    } else if update.is_some() {
-        return Err(STALE);
+        save_state(
+            &child,
+            &Installed {
+                id: m.id,
+                version: m.version,
+                enabled,
+                generation: token()?,
+                digest: self.digest,
+                projects,
+                gui_hash: Some(self.gui_hash),
+                worker_hash: self.worker_hash,
+                manifest_hash: Some(digest(
+                    &read_file(&child.join("sps.json"), 512 << 10).ok_or(MANIFEST)?,
+                )),
+            },
+        )?;
+        if !active() {
+            return Err(STALE);
+        }
+        files::exchange(&child, &dir, update.is_some()).map_err(|_| IO)
     }
-    save_state(
-        &child,
-        &Installed {
-            id: m.id,
-            version: m.version,
-            enabled,
-            generation: token()?,
-            digest: digest(bytes),
-        },
-    )?;
-    files::exchange(&child, &dir, update.is_some()).map_err(|_| IO)
 }
 fn save_state(dir: &Path, rec: &Installed) -> Result<()> {
     let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|_| IO)?;

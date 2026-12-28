@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-export type PluginAction = 'install' | 'update' | 'enable' | 'disable' | 'uninstall'
+export type PluginAction =
+  'install' | 'update' | 'enable' | 'disable' | 'uninstall' | 'include' | 'exclude' | 'all'
 export type Plugin = {
   id: string
   name: string
@@ -18,22 +19,71 @@ export type Plugin = {
   enabled: boolean
   available: boolean
   installedVersion?: string
+  projects?: string[] | null
+  digest?: string
+  artwork?: boolean
 }
 
-export async function registry(
-  change?: { id: string; action: PluginAction; generation?: string; sha256?: string } | File,
-): Promise<Plugin[]> {
-  const result = await fetch(change instanceof File ? '/api/plugins/import' : '/api/plugins', {
-    method: change ? 'POST' : 'GET',
-    mode: 'same-origin',
-    credentials: 'omit',
-    redirect: 'error',
-    headers: {
-      'X-SPS': 'workbench',
-      'Content-Type': change instanceof File ? 'application/gzip' : 'application/json',
+export function forProject(p: Plugin, id?: string) {
+  return p.enabled && (!p.projects || (!!id && p.projects.includes(id)))
+}
+export type Preview = {
+  name: string
+  id: string
+  version: string
+  digest: string
+  permissions: string[]
+  author: string
+}
+export async function preview(file: File | string): Promise<Preview> {
+  const res = await fetch(
+    '/api/plugins/preview' + (typeof file === 'string' ? '?id=' + encodeURIComponent(file) : ''),
+    {
+      method: 'POST',
+      body: typeof file === 'string' ? null : file,
+      headers: { 'X-SPS': 'workbench' },
+      mode: 'same-origin',
+      redirect: 'error',
+      credentials: 'omit',
     },
-    body: change instanceof File ? change : change ? JSON.stringify(change) : undefined,
-  })
+  )
+  const data = await res.json()
+  if (!res.ok || !data?.digest) throw Error(data?.error || '无法检查这个插件包。')
+  return data
+}
+export async function registry(
+  change?:
+    | {
+        id: string
+        action: PluginAction
+        generation?: string
+        sha256?: string
+        project?: string
+        disabled?: boolean
+      }
+    | File,
+  project?: string,
+  digest?: string,
+  disabled = false,
+): Promise<Plugin[]> {
+  const params = new URLSearchParams()
+  if (project) params.set('project', project)
+  if (disabled) params.set('disabled', 'true')
+  if (digest) params.set('digest', digest)
+  const result = await fetch(
+    change instanceof File ? '/api/plugins/import?' + params : '/api/plugins',
+    {
+      method: change ? 'POST' : 'GET',
+      mode: 'same-origin',
+      credentials: 'omit',
+      redirect: 'error',
+      headers: {
+        'X-SPS': 'workbench',
+        'Content-Type': change instanceof File ? 'application/gzip' : 'application/json',
+      },
+      body: change instanceof File ? change : change ? JSON.stringify(change) : undefined,
+    },
+  )
   const data = await result.json().catch(() => null)
   if (!result.ok || !Array.isArray(data?.plugins))
     throw Error(data?.error || '无法读取本机插件目录，请检查 SPS 服务。')
@@ -78,7 +128,13 @@ export function usePlugins() {
       channel.current = null
     }
   }, [refresh])
-  async function change(id: string, action: PluginAction | File) {
+  async function change(
+    id: string,
+    action: PluginAction | File,
+    project?: string,
+    digest?: string,
+    disabled = false,
+  ) {
     if (pending.current) return false
     pending.current = true
     sequence.current++
@@ -90,7 +146,17 @@ export function usePlugins() {
         await registry(
           action instanceof File
             ? action
-            : { id, action, generation: p?.generation, sha256: p?.sha256 },
+            : {
+                id,
+                action,
+                generation: p?.generation,
+                sha256: digest || p?.sha256,
+                project,
+                disabled,
+              },
+          project,
+          digest,
+          disabled,
         ),
       )
       channel.current?.postMessage('refresh')
@@ -116,8 +182,19 @@ export function usePlugins() {
     loading,
     busy,
     error,
-    onAction: (id: string, action: PluginAction) => change(id, action),
-    onImport: (f: File) => change(f.name, f),
+    onAction: (
+      id: string,
+      action: PluginAction,
+      project?: string,
+      digest?: string,
+      disabled?: boolean,
+    ) => change(id, action, project, digest, disabled),
+    onImport: (f: File, project?: string, digest?: string, disabled?: boolean) =>
+      change(f.name, f, project, digest, disabled),
+    async changed() {
+      await refresh()
+      channel.current?.postMessage('refresh')
+    },
     refresh,
   }
 }

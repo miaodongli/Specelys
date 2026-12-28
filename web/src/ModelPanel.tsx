@@ -14,6 +14,7 @@ import {
   CaretRight,
   Database,
   GearSix,
+  ShieldCheck,
   Info,
   MagnifyingGlass,
   Plus,
@@ -23,6 +24,7 @@ import { ProviderMark } from './ProviderMark'
 import { account, type Account, type AccountAction, type Service } from './session'
 import { connections, providers, serviceName, type Connection } from './library'
 import manifest from '../../package.json'
+import { CatSetting } from './brand/LabCat'
 import './settings.css'
 
 function Appearance() {
@@ -63,6 +65,7 @@ function Appearance() {
             ))}
           </select>
         </div>
+        <CatSetting />
         <div className="size-preview">
           <div className="setting-row">
             预览
@@ -336,6 +339,7 @@ function ApiEditor({
 }
 
 type Props = {
+  permissions: React.ReactNode
   services: Connection[]
   preferred?: Service
   storage: string
@@ -348,8 +352,15 @@ type Props = {
   close: () => void
 }
 
-export default function ModelPanel({ services, preferred, storage, changed, close }: Props) {
-  const [page, show] = useState<'general' | 'models' | 'add' | 'about'>('models')
+export default function ModelPanel({
+  services,
+  preferred,
+  storage,
+  changed,
+  close,
+  permissions,
+}: Props) {
+  const [page, show] = useState<'general' | 'models' | 'add' | 'about' | 'permissions'>('models')
   const [active, select] = useState<Provider>()
   const area = useRef<HTMLElement>(null)
   useEffect(() => {
@@ -541,6 +552,14 @@ export default function ModelPanel({ services, preferred, storage, changed, clos
           </button>
           <button
             disabled={busy}
+            aria-pressed={page === 'permissions'}
+            onClick={() => changePage('permissions')}
+          >
+            <ShieldCheck />
+            权限
+          </button>
+          <button
+            disabled={busy}
             aria-pressed={page === 'about'}
             onClick={() => changePage('about')}
           >
@@ -551,6 +570,8 @@ export default function ModelPanel({ services, preferred, storage, changed, clos
         <section className="settings-content" ref={area} key={page}>
           {page === 'general' ? (
             <Appearance />
+          ) : page === 'permissions' ? (
+            permissions
           ) : page === 'about' ? (
             <>
               <h3>关于</h3>

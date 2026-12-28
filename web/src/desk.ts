@@ -1,4 +1,4 @@
-import { registry, type Plugin } from './plugins.ts'
+import { registry, forProject, type Plugin } from './plugins.ts'
 import { readAppearance, type Appearance } from './appearance.ts'
 import type { Project } from './library'
 import type { Call, Control, Receipt } from './session'
@@ -21,6 +21,7 @@ type Task = {
   document: string
   op: Op
   actor: 'human' | 'agent'
+  ticket?: string
   resolve: (r: Reply) => void
 }
 type Job = { ctrl: AbortController; task: Task }
@@ -57,12 +58,19 @@ const stopped = () => error('cancelled', '操作已停止，之前完成的工�
 const uuid = () => crypto.randomUUID()
 const headers = { 'X-SPS': 'workbench' }
 const key = (project: Project, p: Plugin) => project.id + '/' + p.id
-async function describe(p: Plugin): Promise<Manifest> {
-  const res = await fetch('/api/plugins/' + encodeURIComponent(p.id) + '/' + p.generation, {
-    headers,
-    credentials: 'omit',
-    redirect: 'error',
-  })
+async function describe(p: Plugin, project?: Project): Promise<Manifest> {
+  const res = await fetch(
+    '/api/plugins/' +
+      encodeURIComponent(p.id) +
+      '/' +
+      p.generation +
+      (p.projects ? '?project=' + encodeURIComponent(project?.id || '') : ''),
+    {
+      headers,
+      credentials: 'omit',
+      redirect: 'error',
+    },
+  )
   if (!res.ok) throw Error('插件已停用、卸载或版本已变。')
   return res.json()
 }
@@ -157,7 +165,7 @@ export class Desk {
     let releaseWriter: (() => void) | undefined
     try {
       releaseWriter = await hold('sps-doc/' + key(project, p), 'exclusive')
-      const manifest = await describe(p)
+      const manifest = await describe(p, project)
       let connected!: (ok: boolean) => void
       const ready = new Promise<boolean>((resolve) => {
         connected = resolve
@@ -199,7 +207,7 @@ export class Desk {
     }
   }
   async open(project: Project, p: Plugin, activate = true) {
-    if (!p.enabled) throw Error(issue(p.name))
+    if (!forProject(p, project.id)) throw Error(issue(p.name))
     const k = key(project, p)
     const previous = this.opening.get(k)
     if (previous) return previous
@@ -309,6 +317,9 @@ export class Desk {
           generation: slot.plugin.generation,
           operation: task.op.id,
           job: m.id,
+          workbench: slot.project.id,
+          actor: task.actor,
+          ticket: task.ticket,
           document: task.document,
           instance: slot.instance,
           params: m.params,
@@ -346,7 +357,10 @@ export class Desk {
     for (const slot of this.slots.values()) {
       if (
         plugins.some(
-          (p) => p.id === slot.plugin.id && p.enabled && p.generation === slot.plugin.generation,
+          (p) =>
+            p.id === slot.plugin.id &&
+            forProject(p, slot.project.id) &&
+            p.generation === slot.plugin.generation,
         )
       )
         continue
@@ -404,6 +418,9 @@ export class Desk {
       slot.switching = false
     }
   }
+  async reserve(id: string) {
+    return hold('sps-active/' + id, 'exclusive')
+  }
   async manage(id: string, action: () => Promise<boolean>) {
     for (const slot of this.slots.values())
       if (slot.plugin.id === id && !(await this.close(slot))) return false
@@ -445,6 +462,8 @@ export class Desk {
           document: task.document,
           instance: slot.instance,
           projectId: slot.project.id,
+          actor: task.actor,
+          ticket: task.ticket,
           output: path,
           expected,
         },
@@ -484,6 +503,7 @@ export class Desk {
     signal?: AbortSignal,
     target?: string,
     internal = false,
+    ticket?: string,
   ): Promise<Receipt> {
     const op = slot.manifest.operations.find((o) => o.id === operation)
     if (!op) return error('unknown_operation', '未声明该操作，请重新发现插件。')
@@ -513,14 +533,14 @@ export class Desk {
       if (ctrl.signal.aborted || slot.closed) return stopped()
       // Even local-only operations must still target an enabled generation.
       const document = slot.document
-      await describe(slot.plugin)
+      await describe(slot.plugin, slot.project)
       if (ctrl.signal.aborted || slot.closed) return stopped()
       if (slot.document !== document || (!switching && !internal && slot.switching)) return stale()
       let resolve!: (r: Reply) => void
       const promise = new Promise<Reply>((done) => {
         resolve = done
       })
-      const task = { id, document, op, ctrl, resolve, actor, label: op.title }
+      const task = { id, document, op, ctrl, resolve, actor, ticket, label: op.title }
       ctrl.signal.addEventListener(
         'abort',
         () => {
@@ -569,7 +589,7 @@ export class Desk {
   context(plugins: Plugin[], project?: Project): Control {
     return {
       plugins: plugins
-        .filter((p) => p.enabled)
+        .filter((p) => forProject(p, project?.id))
         .map((p) => {
           const s = project && this.slots.get(key(project, p))
           return {
@@ -595,7 +615,7 @@ export class Desk {
   ): Promise<Receipt> {
     const { tool, args, workspaceFiles } = call
     try {
-      const plugins = (await registry()).filter((p) => p.enabled)
+      const plugins = (await registry()).filter((p) => forProject(p, project?.id))
       if (signal.aborted) return stopped()
       if (tool === 'plugin_discover' && !args.plugin) {
         for (const p of plugins) if (p.generation) observed.set(p.id, p.generation)
@@ -609,7 +629,7 @@ export class Desk {
         return stale()
       if (p.generation) observed.set(p.id, p.generation)
       if (tool === 'plugin_discover') {
-        const m = await describe(p)
+        const m = await describe(p, project)
         const selected = m.operations.find((op) => op.id === args.operation)
         if (args.operation && !selected) return error('unknown_operation', '该操作不可用。')
         return {
@@ -621,6 +641,15 @@ export class Desk {
       if (!project) return error('no_project', '请先在侧栏选择项目文件夹。')
       if (tool !== 'plugin_call' || !args.operation) return error('invalid', '操作无效。')
       const existing = this.slots.get(key(project, p))
+      const binding = call.binding
+      if (
+        binding &&
+        (binding.generation !== p.generation ||
+          (binding.document &&
+            (binding.document !== existing?.document ||
+              binding.version !== existing?.snapshot.version)))
+      )
+        return stale()
       const slot = await this.open(project, p, !existing && foreground())
       if (signal.aborted) return stopped()
       if (foreground() && (!existing || this.current(project) === slot)) this.reveal()
@@ -632,6 +661,8 @@ export class Desk {
         'agent',
         signal,
         args.output,
+        false,
+        call.binding ? call.id : undefined,
       )
     } catch (e) {
       return error('plugin_error', errorText(e))

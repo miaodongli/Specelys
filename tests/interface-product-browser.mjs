@@ -161,6 +161,7 @@ await run(async ({ page, project, connect, shot, btn, models, dir }) => {
     await btn(label).click()
     assert.equal(await artwork(page.locator('.mp-hero')), icons.get(label))
     await btn('安装').click()
+    await btn('安装并启用').click({ timeout: 48000 })
     await btn('打开工作台').waitFor({ timeout: 48000 })
     await btn('返回插件市场').click()
   }

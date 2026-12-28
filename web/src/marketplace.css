@@ -358,3 +358,35 @@
 .mp-package button {
   padding-left: 0;
 }
+
+.package-check {
+  display: grid;
+  gap: 14px;
+  font-size: var(--ui-size);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.package-check > p,
+.package-check details {
+  font-size: var(--sub-size);
+  color: var(--soft);
+}
+.package-check label {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.package-check select {
+  background: var(--surface);
+  max-width: 100%;
+  padding: 7px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.package-check summary {
+  cursor: pointer;
+}
+.package-check .mp-confirm {
+  justify-content: flex-end;
+}

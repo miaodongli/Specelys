@@ -21,7 +21,7 @@ import {
 import { files, fileContent, type Project, type FolderPage } from './library'
 import { displayFilePath, fileName, joinPath, parentPath, viewKind } from './projectPath'
 import { FileContext, type FileIntent } from './ProjectLink'
-import { Answer } from './Answer'
+import { Answer } from './LazyAnswer'
 import { CopyButton } from './CopyButton'
 import './project-files.css'
 

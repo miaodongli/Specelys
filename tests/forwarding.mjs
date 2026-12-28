@@ -1,4 +1,4 @@
-// Run under Windows Node, with a supported WSL checkout and an idle default port.
+// Run under Windows Node, with a supported WSL checkout and an idle default port or SPS_CHECK_PORT.
 // The first request after the launcher prints its URL must reach the workbench.
 import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
@@ -7,13 +7,16 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { get } from 'node:http'
 import { once } from 'node:events'
 
+const port = Number(process.env.SPS_CHECK_PORT || 6060)
+assert(Number.isInteger(port) && port > 1023 && port < 65536)
+const choose = port === 6060 ? 'unset SPS_PORT; ' : 'export SPS_PORT=' + port + '; '
 const args = ['--distribution', 'Ubuntu', '--cd', '~', '--exec', 'bash', '-lc']
 const run = (cmd) =>
-  execFileSync('wsl.exe', [...args, cmd, 'test', process.env.SPS_CLI || 'sps'], {
+  execFileSync('wsl.exe', [...args, choose + cmd, 'test', process.env.SPS_CLI || 'sps'], {
     encoding: 'utf8',
     windowsHide: true,
   }).trim()
-const url = 'http://127.0.0.1:6060/'
+const url = 'http://127.0.0.1:' + port + '/'
 function request() {
   return new Promise((done) => {
     const req = get(url, { agent: false }, (res) => {
@@ -31,7 +34,8 @@ for (let i = 0; i < 6; i++) {
     'wsl.exe',
     [
       ...args,
-      'set -eu; root=$(mktemp -d); export HOME="$root"; trap \'rmdir "$root" 2>/dev/null || true\' EXIT; "$1" web --no-open',
+      choose +
+        'set -eu; root=$(mktemp -d); export HOME="$root"; trap \'rmdir "$root" 2>/dev/null || true\' EXIT; "$1" web --no-open',
       'test',
       process.env.SPS_CLI || 'sps',
     ],

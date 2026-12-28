@@ -13,8 +13,18 @@ export function board(state) {
     }
   return items
 }
-export const fingerprint = (state) =>
-  digest([...board(state)].sort(([a], [b]) => a.localeCompare(b)))
+export const fingerprint = (state) => {
+  const documents = [...board(state)].sort(([a], [b]) => a.localeCompare(b))
+  // The bridge merges enabled activations from the host before assembling
+  // the prompt. Even an idle plugin can have changed its operation schema.
+  const installed = Array.isArray(state?.plugins)
+    ? state.plugins
+        .filter((p) => typeof p?.id === 'string' && /^[a-f0-9]{32}$/.test(p.generation))
+        .map((p) => [p.id, p.generation])
+        .sort(([a], [b]) => a.localeCompare(b))
+    : []
+  return digest(installed.length ? [documents, installed] : documents)
+}
 
 // A new workspace version makes old checks uncertain until the plugin
 // certifies the individual revisions again. Equality of labels is insufficient.

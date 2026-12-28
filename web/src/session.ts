@@ -32,6 +32,7 @@ export type Call = {
   args: Operation
   id: string
   workspaceFiles?: File[]
+  binding?: { generation: string; document?: string; version?: number; mode: string }
 }
 export type Receipt = {
   ok: boolean
@@ -153,6 +154,34 @@ export class OutputFiles {
   }
 }
 
+export type Mode = 'restricted' | 'auto' | 'autonomous'
+export type Approval = {
+  kind: 'permission'
+  proof: string
+  id: string
+  expires: number
+  details: {
+    label: string
+    kind: string
+    displayName?: string
+    target: string
+    effect: string
+    scope?: string
+    version?: string
+    permissions?: string[]
+    digest?: string
+    plugin?: string
+    origin?: string
+    choices: string[]
+    review: boolean
+    reviewAvailable: boolean
+  }
+}
+export type HostEvent =
+  | Approval
+  | { kind: 'reserve'; id: string; proof: string; details: { plugin: string } }
+  | { kind: 'registry'; action: string; label: string; plugin: string }
+  | { kind: 'released'; id: string }
 type Update =
   | { kind: 'workspace'; active: boolean }
   | {
@@ -168,6 +197,7 @@ export async function ask(
   signal: AbortSignal,
   handle: (call: Call) => Promise<Receipt>,
   update: (event: Update) => void,
+  control?: (event: HostEvent) => Promise<object | undefined>,
 ) {
   // The runtime owns context. Never replay old user messages on provider changes.
   const res = await post('', { ...settings, text, session, state }, signal)
@@ -193,6 +223,31 @@ export async function ask(
         buffer = buffer.slice(nl + 1)
         if (!line.trim()) continue
         const msg = JSON.parse(line)
+        if (['permission', 'reserve', 'registry', 'released'].includes(msg.kind)) {
+          if (!control) throw Error('本次授权未确认，请在当前工作台重试。')
+          if (msg.kind === 'registry' || msg.kind === 'released') {
+            await control(msg)
+            continue
+          }
+          if (!msg.id || !msg.proof || seen.has(msg.id)) throw Error('无效或重复的权限申请。')
+          seen.add(msg.id)
+          const sent = (async () => {
+            const result = await control(msg)
+            if (!result || signal.aborted) return
+            const ack = await post(
+              '/report',
+              { id: msg.id, result: { ...result, proof: msg.proof } },
+              signal,
+            )
+            if (!ack.ok) throw Error('审批已失效，请核对当前任务。')
+          })().catch((error) => {
+            failed = error
+            void reader.cancel().catch(() => {})
+          })
+          reporting.add(sent)
+          void sent.finally(() => reporting.delete(sent))
+          continue
+        }
         if (msg.kind === 'workspace') {
           update({ kind: 'workspace', active: msg.active === true })
           continue

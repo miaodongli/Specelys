@@ -27,6 +27,17 @@ export const models = {
   ...Object.fromEntries(Object.keys(metered).map((id) => [id, presets(id)[0].id])),
 }
 const endpoints = { openai: 'https://api.openai.com/v1', deepseek: 'https://api.deepseek.com' }
+// SPS reviews use the same pinned Responses endpoint and connection. Do not
+// send a copy of a request to a new service if the active one is unsupported.
+export function reviewerEndpoint({ provider, key }) {
+  if (!Object.hasOwn(endpoints, provider)) return
+  const mock = process.env.SPS_TEST_RESPONSES_URL
+  if (mock !== undefined)
+    return key === 'sps-local-fixture' && /^http:\/\/127\.0\.0\.1:\d{1,5}(?:\/v1)?$/.test(mock)
+      ? mock
+      : undefined
+  return endpoints[provider]
+}
 export const loginError = '请在「设置」中重新登录当前账号，再发送消息。'
 const unavailable = 'SPS 内置 Agent 不完整或版本不符，请重新安装完整的 SPS 软件包。'
 

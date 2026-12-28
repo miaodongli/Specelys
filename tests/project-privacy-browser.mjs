@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-await run(async ({ info, project, connect, submit, models }) => {
+await run(async ({ info, project, connect, submit, models, btn, page }) => {
   const dir = local(info.project)
   const home = local(info.home)
   const put = (file, text) => writeFileSync(join(dir, file), text, { flag: 'wx' })
@@ -24,6 +24,12 @@ await run(async ({ info, project, connect, submit, models }) => {
   const original = read('source.txt')
   await project()
   await connect()
+  if (process.env.SPS_CHECK_AUTONOMOUS === '1') {
+    await btn('权限模式 · 自动审批').click()
+    await page.getByRole('button', { name: /^自主执行 在已委托范围内连续操作/ }).click()
+    await btn('权限模式 · 自主执行').waitFor()
+    console.log('Verified autonomous mode in this isolated project.')
+  }
   const cmd = [
     'set -eu',
     'for p in spectrum.csv unknown.csv signal.vms; do test ! -e "$p" || exit 8; done',
@@ -35,10 +41,14 @@ await run(async ({ info, project, connect, submit, models }) => {
     'echo \'print("CODE_EDIT_OK")\' >> example.py',
     'python3 example.py',
   ].join('\n')
-  await submit('请在同一项目核实普通代码、文本和 Markdown 的读写与运行权限。', [
-    tool('exec_command', { cmd }),
-    { text: '共存检查完成。' },
-  ])
+  await submit(
+    '请在同一项目核实普通代码、文本和 Markdown 的读写与运行权限。',
+    [tool('exec_command', { cmd }), { text: '共存检查完成。' }],
+    true,
+  )
+  await page.getByRole('group', { name: '待审批' }).filter({ hasText: '替换项目文件' }).waitFor()
+  await btn('允许一次').click()
+  await page.locator('.msg.agent').filter({ hasText: '共存检查完成。' }).waitFor()
   assert.equal(models.length, 2)
   const output = models.at(-1).receipt
   for (const expected of [

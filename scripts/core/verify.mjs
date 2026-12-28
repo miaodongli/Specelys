@@ -6,7 +6,16 @@ import { hashFile } from '../../agent/platform/package.mjs'
 import { root, state, lockName, verifyVendor, contract, realDirectory } from './package.mjs'
 import { compareContract } from './protocol.mjs'
 
-const suites = ['library', 'runtime', 'payg', 'privacy', 'session', 'research', 'research-core']
+const suites = [
+  'library',
+  'runtime',
+  'payg',
+  'privacy',
+  'permissions',
+  'session',
+  'research',
+  'research-core',
+]
 const fixtures = suites.map((name) => 'tests/' + name + '.test.mjs')
 const probe = 'scripts/core/offline-probe.mjs'
 const gates = [

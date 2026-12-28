@@ -1,4 +1,4 @@
-// Windows Chrome and a real installed WSL command. Requires an idle default port.
+// Windows Chrome and a real installed WSL command. Default port, or an idle SPS_CHECK_PORT alongside the daily service.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -8,15 +8,18 @@ import { setTimeout as wait } from 'node:timers/promises'
 
 const { chromium } = createRequire(import.meta.url)(process.env.SPS_PLAYWRIGHT || 'playwright')
 const cli = process.env.SPS_CLI || 'sps'
+const port = Number(process.env.SPS_CHECK_PORT || 6060)
+assert(Number.isInteger(port) && port > 1023 && port < 65536)
+const choose = port === 6060 ? 'unset SPS_PORT; ' : 'export SPS_PORT=' + port + '; '
 const args = ['--distribution', 'Ubuntu', '--cd', '~', '--exec', 'bash', '-lc']
 const call = (cmd, ...extra) =>
-  execFileSync('wsl.exe', [...args, 'unset SPS_PORT; ' + cmd, 'fixture', cli, ...extra], {
+  execFileSync('wsl.exe', [...args, choose + cmd, 'fixture', cli, ...extra], {
     windowsHide: true,
     encoding: 'utf8',
     timeout: 6500,
   }).trim()
 const status = () => call('"$1" status')
-const base = 'http://127.0.0.1:6060/'
+const base = 'http://127.0.0.1:' + port + '/'
 async function tabs(n) {
   for (let i = 0; i < 20; i++) {
     if (status().includes(n + ' 个标签页')) return
@@ -30,7 +33,8 @@ for (const scenario of ['last-tab', 'browser']) {
     'wsl.exe',
     [
       ...args,
-      'set -eu; unset SPS_PORT; export HOME="$(mktemp -d -t sps-tab-XXXXXX)"; export SPS_NO_OPEN=1; echo "LAUNCHER $$"; exec "$1" web',
+      choose +
+        'set -eu; export HOME="$(mktemp -d -t sps-tab-XXXXXX)"; export SPS_NO_OPEN=1; echo "LAUNCHER $$"; exec "$1" web',
       'fixture',
       cli,
     ],
@@ -50,7 +54,7 @@ for (const scenario of ['last-tab', 'browser']) {
       }
     }
     assert.ok(own && /^\d+$/.test(launcher))
-    assert.match(status(), /127\.0\.0\.1:6060/)
+    assert.ok(status().includes(base))
     const server = call('pgrep -P "$2" -x sps-server', launcher)
     assert.match(server, /^\d+$/)
     browser = await chromium.launch({
@@ -86,7 +90,9 @@ for (const scenario of ['last-tab', 'browser']) {
     assert.ok(ms >= 2700 && ms < 8000)
     assert.match(status(), /未运行/)
     const paths = call(
-      'test ! -d /proc/"$2" && test ! -d /proc/"$3" && test ! -S /tmp/specelys-$(id -u)/web-6060.sock && echo clean',
+      'test ! -d /proc/"$2" && test ! -d /proc/"$3" && test ! -S /tmp/specelys-$(id -u)/web-' +
+        port +
+        '.sock && echo clean',
       launcher,
       server,
     )
@@ -98,7 +104,7 @@ for (const scenario of ['last-tab', 'browser']) {
         launcherGone: true,
         serverGone: true,
         controlSocketGone: true,
-        port: 6060,
+        port,
       }),
     )
     own = false

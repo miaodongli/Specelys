@@ -21,9 +21,11 @@ import { addProject, createFolder, folders, type Project, type Summary } from '.
 
 export function ProjectDialog({
   added,
+  reference,
   close,
 }: {
-  added: (p: Project) => void
+  added?: (p: Project) => void
+  reference?: { projects: Project[]; select: (path: string) => void }
   close: () => void
 }) {
   const [location, update] = useState<Awaited<ReturnType<typeof folders>>>()
@@ -35,7 +37,7 @@ export function ProjectDialog({
   const trail = useRef<HTMLDivElement>(null)
   const inside = !!location?.path
   const changed = path.trim() !== location?.displayPath
-  const canChoose = path.trim() && (changed || location?.canUse)
+  const canChoose = path.trim() && (reference || changed || location?.canUse)
   const drives = location?.roots.filter((r) => r.kind === 'drive') || []
   const places = location?.roots.filter((r) => r.kind !== 'drive') || []
   useEffect(() => {
@@ -65,7 +67,8 @@ export function ProjectDialog({
     fail('')
     setBusy('save')
     try {
-      added(await addProject(path.trim()))
+      if (reference) reference.select(path.trim())
+      else if (added) added(await addProject(path.trim()))
     } catch (e) {
       fail(e instanceof Error ? e.message : '无法添加项目。')
     } finally {
@@ -73,7 +76,11 @@ export function ProjectDialog({
     }
   }
   return (
-    <Dialog title="添加项目" close={close} locked={busy === 'save' || busy === 'create'}>
+    <Dialog
+      title={reference ? '引用外部资源' : '添加项目'}
+      close={close}
+      locked={busy === 'save' || busy === 'create'}
+    >
       <div className="project-picker" aria-busy={!!busy}>
         <form
           onSubmit={(e) => {
@@ -81,7 +88,9 @@ export function ProjectDialog({
             if (!busy) void browse(path.trim())
           }}
         >
-          <label htmlFor="project-folder">本机文件夹</label>
+          <label htmlFor="project-folder">
+            {reference ? '本机文件或文件夹路径' : '本机文件夹'}
+          </label>
           <div className="folder-path">
             <input
               ref={field}
@@ -140,7 +149,7 @@ export function ProjectDialog({
               ))}
             </div>
           </nav>
-          {inside && (
+          {inside && !reference && (
             <button
               className="text"
               aria-label="新建文件夹"
@@ -216,6 +225,24 @@ export function ProjectDialog({
           </div>
         ) : (
           <div className="computer-places">
+            {reference && reference.projects.length > 0 && (
+              <section aria-label="已登记的项目">
+                <h3>已登记的项目</h3>
+                {reference.projects.map((p) => (
+                  <button
+                    key={p.id}
+                    disabled={!!busy}
+                    title={p.path}
+                    onClick={() => void browse(p.path)}
+                  >
+                    <FolderSimple />
+                    {p.name}
+                    <span>{p.displayPath || p.path}</span>
+                    <CaretRight />
+                  </button>
+                ))}
+              </section>
+            )}
             {!!drives.length && (
               <section aria-label={location?.labels.drives}>
                 <h3>{location?.labels.drives}</h3>
@@ -274,7 +301,7 @@ export function ProjectDialog({
             onClick={() => void accept()}
           >
             <FolderPlus />
-            {busy === 'save' ? '正在添加…' : '使用此文件夹'}
+            {reference ? '插入引用' : busy === 'save' ? '正在添加…' : '使用此文件夹'}
           </button>
         </div>
       </div>

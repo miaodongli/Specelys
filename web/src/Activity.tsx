@@ -1,7 +1,7 @@
 import { CaretRight, CheckCircle, WarningCircle } from '@phosphor-icons/react'
 import type { Message } from './library'
 import { Command } from './Workspace'
-import { Answer } from './Answer'
+import { Answer } from './LazyAnswer'
 
 import { shellTag, isActivity } from './activities'
 

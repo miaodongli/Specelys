@@ -5,6 +5,10 @@ import { connections, savedCredential, credentialId, modelCapabilities } from '.
 import { library, prepareContext, persistOutput, projectFile } from './library.mjs'
 import { models, Account } from './codex/index.mjs'
 import { PublicError } from './providers.mjs'
+import { randomUUID } from 'node:crypto'
+import { takeReferences } from './permissions/resources.mjs'
+import { localBoard } from './permissions/dispatch.mjs'
+import { fault } from './permissions/policy.mjs'
 import { Session, publicMessage } from './session.mjs'
 import { guardBridge } from './platform/index.mjs'
 guardBridge(shutdown)
@@ -17,6 +21,22 @@ function emit(payload) {
       draining = undefined
     }, shutdown)
   return draining
+}
+const hostRequests = new Map()
+function host(request) {
+  const id = randomUUID()
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      hostRequests.delete(id)
+      reject(fault('unavailable'))
+    }, 120000).unref()
+    hostRequests.set(id, (result) => {
+      clearTimeout(timer)
+      if (result?.ok) resolve(result.data)
+      else reject(fault(result?.code ?? 'unavailable'))
+    })
+    emit({ kind: 'host', id, request })
+  })
 }
 const session = new Session(emit)
 const account = new Account()
@@ -67,11 +87,25 @@ async function receive(m) {
       }
       break
     }
+    case 'host': {
+      hostRequests.get(m.id)?.(m.result)
+      hostRequests.delete(m.id)
+      break
+    }
     case 'turn': {
       // Never allow a browser to choose a runtime directory or inject model history.
       // Keys come from the local vault and stay out of the UI and chat records.
       const identity = await credentialId(m.provider)
+      let references
+      if (m.projectId && typeof m.text === 'string') {
+        const { text, refs } = takeReferences(m.text)
+        references = refs
+        m.text = text
+        const { plugins } = await host({ action: 'registry' })
+        m.state = localBoard(plugins, m.state, m.projectId)
+      }
       const ctx = prepareContext(m, identity)
+      if (ctx.projectId) Object.assign(ctx, { references, host })
       // Only the local catalog can authorize a per-turn effort.
       Object.assign(ctx, modelCapabilities(m.provider, m.model || models[m.provider]))
       if (

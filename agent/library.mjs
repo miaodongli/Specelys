@@ -8,6 +8,7 @@ import { observe, fingerprint } from './research/evidence.mjs'
 import { checkText } from './contract.mjs'
 import { Workspace, writeOutput } from './artifacts.mjs'
 import { locations, files } from './platform/index.mjs'
+import { permissionSchema, permissionSettings, storeFor } from './permissions/store.mjs'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { PublicError, isProvider, validModelId } from './providers.mjs'
@@ -25,7 +26,7 @@ function database() {
   const db = new DatabaseSync(locations.privateDatabase())
   try {
     db.exec('PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;')
-    db.exec(ddl + ';' + schema)
+    db.exec(ddl + ';' + schema + ';' + permissionSchema)
     return db
   } catch (e) {
     db.close()
@@ -324,6 +325,8 @@ export function library(data, identity) {
   if (data.action === 'createFolder') return createFolder(data.path, data.name)
   return use((db) => {
     switch (data.action) {
+      case 'permissions':
+        return permissionSettings(db, data)
       case 'index': {
         const disks = drives()
         return {
@@ -383,7 +386,7 @@ export function library(data, identity) {
       default:
         bad()
     }
-  }, ['addProject', 'saveChat', 'preference', 'renameChat', 'forkChat', 'research'].includes(data.action))
+  }, ['addProject', 'saveChat', 'preference', 'renameChat', 'forkChat', 'research', 'permissions'].includes(data.action))
 }
 
 // Resume only paired text from this project, this credential and this model.
@@ -443,6 +446,7 @@ export function prepareContext(
 function current(db, s) {
   return s.epoch === sessionState(db, s.chat).epoch && (!s.expiry || s.expiry > Date.now())
 }
+export const permissionStore = storeFor(use, current)
 export function activeContext(ctx) {
   try {
     return !ctx?.research || use((db) => current(db, ctx.research))
@@ -556,10 +560,13 @@ function withLocalOutputs(fn) {
 }
 
 // Internal bridge only. A public library action can never name a source file.
-export function persistOutput({ projectId, source, path, expected }) {
+export function persistOutput({ projectId, source, path, expected, chat, epoch, expiry }) {
   const { work, workIdentity } = use((db) => checkedWork(db, getProject(db, projectId)), true)
   const workspace = new Workspace(work)
-  const check = () => verifyWorkFd(work, workIdentity, workspace.fd)
+  const check = () => {
+    verifyWorkFd(work, workIdentity, workspace.fd)
+    if (chat && !activeContext({ research: { chat, epoch, expiry } })) bad('授权已撤销，未写入。')
+  }
   try {
     check()
     workspace.protect(protectedProjectPaths(work))

@@ -9,6 +9,24 @@ export function nextThinking(last: string, random = Math.random) {
 // Owned by one conversation even when another conversation is visible.
 // Changes to the selected view never abort or redirect an in-flight operation.
 export class Turn {
+  approvals = new Map<
+    string,
+    { message: import('./session').Approval; resolve: (result?: object) => void }
+  >()
+  locks = new Map<string, () => void>()
+  running = 0
+  completed = false
+  release(id: string) {
+    this.locks.get(id)?.()
+    this.locks.delete(id)
+    this.approvals.get(id)?.resolve()
+    this.approvals.delete(id)
+  }
+  clearPrompts() {
+    for (const id of this.approvals.keys()) this.release(id)
+    for (const id of this.locks.keys()) this.release(id)
+    this.running = 0
+  }
   readonly id: string
   projectId: string
   request?: AbortController
@@ -43,6 +61,7 @@ export class Turn {
     this.supplement = undefined
   }
   finish() {
+    this.clearPrompts()
     this.partial = ''
     this.summary = ''
     this.progress = ''
@@ -53,6 +72,7 @@ export class Turn {
     this.request = undefined
   }
   cancel() {
+    this.clearPrompts()
     this.queued = []
     this.supplement?.abort()
     this.request?.abort()

@@ -415,3 +415,43 @@ export function protectedProjectPaths(work) {
 }
 
 export { drives, folders, createFolder, project, writableDirectory }
+
+// A literal typed or picked by the researcher. Resolve drive notation without
+// accepting path traversal or translating a symlink into implicit authority.
+export function outsideEnvironment(root, markers, hidden) {
+  const target = driveAt(root, drives())?.path
+  for (let dir = root; dir !== '/' && dir !== target && dir !== home(); dir = dirname(dir)) {
+    if (
+      hidden(basename(dir)) ||
+      markers.some((m) => !!lstatSync(join(dir, m), { throwIfNoEntry: false }))
+    )
+      return false
+  }
+  return true
+}
+export function externalPath(input) {
+  if (
+    typeof input !== 'string' ||
+    /[\x00-\x1f\u202a-\u202e\u2066-\u2069]/.test(input) ||
+    input.split(/[\\/]/).some((n) => n === '.' || n === '..')
+  )
+    bad()
+  const disks = drives()
+  const path = nativePath(input, disks)
+  const disk = driveAt(path, disks)
+  if (
+    restricted(path, disk) ||
+    path === home() ||
+    path === '/' ||
+    dirname(path) === '/' ||
+    path === disk?.path ||
+    path === '/mnt' ||
+    realpathSync(path) !== path
+  )
+    bad()
+  const item = lstatSync(path, { bigint: true })
+  if (item.isFile() && item.nlink === 1n)
+    return { path, type: 'file', root: dirname(path), name: basename(path), item }
+  if (item.isDirectory()) return { path, type: 'directory', root: path, item }
+  bad()
+}

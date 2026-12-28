@@ -176,13 +176,36 @@ export class ProjectView {
   // Sync changed plain files only. Never infer deletion from a missing copy.
   // A new generated file can be handed to a plugin, but cannot replace an
   // unprojected original, including one created after the turn began.
-  flush() {
+  // Plan against the isolated tree before asking for a real project write.
+  // A Shell command is not itself a request to write back a file.
+  changes() {
     this.check()
+    const changed = new Map()
+    walk(this.shell, (path, st) => {
+      const old = this.entries.get(path)
+      const copy = fileVersion(st)
+      if (old?.copy === copy) return
+      if (this.protected.has(path) || hidden(this.project, path)) throw conflict()
+      if (old?.digest === hash(bytesOf(this.shell, path, st))) {
+        old.copy = copy
+        return
+      }
+      changed.set(path, { copy, original: old?.original })
+    })
+    return changed
+  }
+  flush(authorized, guard) {
+    this.check()
+    const check = () => {
+      this.check()
+      guard?.()
+    }
     let size = 0
     walk(this.shell, (path, st) => {
       const previous = this.entries.get(path)
       const copy = fileVersion(st)
       if (previous?.copy === copy) return
+      if (authorized && authorized.get(path)?.copy !== copy) throw conflict()
       if (this.protected.has(path) || hidden(this.project, path)) {
         // Treat a write to a shadow of a source as a blocked edit.
         throw conflict()
@@ -198,8 +221,9 @@ export class ProjectView {
       }
       if (previous && !files.mayWrite(previous.mode)) throw conflict()
       const mode = previous?.mode ?? files.privateMode(st)
+      check()
       files.parents(this.project, path, environmentMarkers)
-      const result = writeOutput(this.project, path, bytes, previous?.original, this.check, mode)
+      const result = writeOutput(this.project, path, bytes, previous?.original, check, mode)
       if (!result.saved) throw conflict()
       this.entries.set(path, { original: versionOf(this.project, path), copy, digest, mode })
     })

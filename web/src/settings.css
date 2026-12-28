@@ -385,7 +385,7 @@
   }
   .sps-settings nav {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: 1.3fr repeat(3, minmax(0, 1fr));
     padding: 3px;
     margin: 0 12px;
     background: var(--wash);

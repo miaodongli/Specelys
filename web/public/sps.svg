@@ -1,22 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <defs>
-    <linearGradient id="top" x1="6" y1="23" x2="40" y2="3" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#1768E9"/>
-      <stop offset=".52" stop-color="#0A9ED6"/>
-      <stop offset="1" stop-color="#23CDB9"/>
-    </linearGradient>
-    <linearGradient id="fold" x1="6" y1="17" x2="42" y2="32" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#193BBD"/>
-      <stop offset=".44" stop-color="#357FFF"/>
-      <stop offset="1" stop-color="#3938C9"/>
-    </linearGradient>
-    <linearGradient id="base" x1="6" y1="45" x2="42" y2="24" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#464BE8"/>
-      <stop offset=".58" stop-color="#7057EE"/>
-      <stop offset="1" stop-color="#9F76FA"/>
-    </linearGradient>
+    <g id="beam">
+      <path class="prism" fill="#2563EB" d="M6 25v-6.3a6 6 0 0 1 3-5.2L28.5 2.2a7 7 0 0 1 7 0l5.3 3.1L13 21.4 28 30v9.3L9 28.4a6 6 0 0 1-3-5.2Z"/>
+      <path class="fold" fill="#1E3A8A" d="m6 21 22 12.7v5.6L9 28.4a6 6 0 0 1-3-5.2ZM17 21.4 42.9 6.5 58 15.2 50 20l-7.1-4.1L25 26Z"/>
+      <path class="fold" fill="#1E3A8A" d="m6 29.6 22 12.7v7L9 38.4a6 6 0 0 1-3-5.2Z"/>
+    </g>
   </defs>
-  <path fill="url(#fold)" d="M5 17C5 12 10 8 16 8H25L16 16C14 18 15 19 18 19H30C38 19 43 23 43 31C43 36 38 40 32 40H23L32 32C34 30 33 29 30 29H18C10 29 5 25 5 17Z"/>
-  <path fill="url(#top)" d="M5 17C5 9 11 3 20 3H46L39 13H18C11 13 7 16 6 22Q5 20 5 17Z"/>
-  <path fill="url(#base)" d="M43 31C43 39 37 45 28 45H2L9 35H30C37 35 41 32 42 26Q43 28 43 31Z"/>
+  <use href="#beam"/>
+  <use href="#beam" transform="rotate(180 32 32)"/>
 </svg>

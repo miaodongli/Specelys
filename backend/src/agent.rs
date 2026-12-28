@@ -1,6 +1,6 @@
 //! Local transport only. The packaged runtime owns the model and tool loop.
 //! Each browser conversation leases its bridge for one turn at a time.
-use crate::platform::BridgeProcess;
+use crate::{jobs, platform::BridgeProcess};
 use axum::{
     Json, Router,
     body::Body,
@@ -119,7 +119,7 @@ enum Slot {
     Idle(Box<Bridge>, Instant),
     Busy {
         control: mpsc::Sender<Control>,
-        calls: HashSet<String>,
+        calls: HashMap<String, Arc<Value>>,
         // Dropping the sender cancels silently for an explicit close.
         stop: oneshot::Sender<Retired>,
     },
@@ -171,7 +171,7 @@ impl Lease {
         let (control, incoming) = mpsc::channel(16);
         let slot = Slot::Busy {
             control: control.clone(),
-            calls: HashSet::new(),
+            calls: HashMap::new(),
             stop,
         };
         let old = sessions.insert(
@@ -222,22 +222,32 @@ impl Lease {
         Ok(self.bridge.as_deref_mut().unwrap())
     }
 
-    fn register_call(&self, id: &str) -> io::Result<()> {
+    fn register_call(&self, event: &Value, project: Option<&str>) -> io::Result<()> {
+        let id = event["id"].as_str().ok_or(io::ErrorKind::InvalidData)?;
         let mut sessions = self.pool.lock().unwrap();
         if id.is_empty()
             || sessions
                 .values()
-                .any(|entry| matches!(&entry.slot, Slot::Busy {calls,..} if calls.contains(id)))
+                .any(|entry| matches!(&entry.slot, Slot::Busy {calls,..} if calls.contains_key(id)))
         {
             return Err(io::ErrorKind::InvalidData.into());
         }
         if let Some(Session {
             slot: Slot::Busy { control, calls, .. },
+            conversation,
             ..
         }) = sessions.get_mut(&self.id)
             && control.same_channel(&self.control)
         {
-            calls.insert(id.to_owned());
+            // Keep only an operation capability, never the payload or any
+            // renderer-provided declaration. Dropping this slot retires it.
+            let permit = if event["tool"] == "plugin_call" && event["binding"].is_object() {
+                json!({"project":project,"plugin":event["args"]["plugin"],"operation":event["args"]["operation"],
+                    "output":event["args"]["output"],"binding":event["binding"],"chat":conversation})
+            } else {
+                Value::Null
+            };
+            calls.insert(id.to_owned(), Arc::new(permit));
             return Ok(());
         }
         Err(io::ErrorKind::Interrupted.into())
@@ -338,8 +348,25 @@ pub fn routes() -> Router {
         .route("/api/agent/close", post(close))
         .route("/api/agent/account", post(account))
         .layer(DefaultBodyLimit::max(48 * 1024))
+        .route(
+            "/api/plugins/run",
+            post(jobs::run).layer(DefaultBodyLimit::max(jobs::LIMIT)),
+        )
+        .route(
+            "/api/plugins/save",
+            post(jobs::save).layer(DefaultBodyLimit::max(jobs::LIMIT)),
+        )
         .merge(crate::local::routes())
         .with_state(pool)
+}
+
+pub(crate) fn operation(pool: &Pool, id: &str) -> Option<std::sync::Weak<Value>> {
+    pool.lock().ok()?.values().find_map(|entry| {
+        if let Slot::Busy { calls, .. } = &entry.slot {
+            return calls.get(id).filter(|p| p.is_object()).map(Arc::downgrade);
+        }
+        None
+    })
 }
 
 #[derive(Deserialize)]
@@ -352,7 +379,7 @@ struct Receipt {
 async fn report(State(pool): State<Pool>, Json(reply): Json<Receipt>) -> StatusCode {
     for entry in pool.lock().unwrap().values_mut() {
         if let Slot::Busy { control, calls, .. } = &mut entry.slot
-            && calls.contains(&reply.id)
+            && calls.contains_key(&reply.id)
         {
             let id = reply.id.clone();
             if control.try_send(Control::Report(reply)).is_ok() {
@@ -522,6 +549,7 @@ async fn stream_turn(mut lease: Lease, tx: mpsc::Sender<String>, payload: Value)
 async fn run(lease: &mut Lease, tx: &mpsc::Sender<String>, payload: Value) -> io::Result<Value> {
     // Always own the projected working directory outside the selected project.
     // Rust reclaims it with the bridge even on cancellation or abnormal shutdown.
+    let project = payload["projectId"].as_str().map(str::to_owned);
     lease.process(true)?.send(payload).await?;
     let mut acks: HashMap<String, oneshot::Sender<bool>> = HashMap::new();
     // Time this outside the busy bridge. Short projections never flash a label.
@@ -557,6 +585,15 @@ async fn run(lease: &mut Lease, tx: &mpsc::Sender<String>, payload: Value) -> io
             next = proc.read() => {
                 let event = next?;
                 match event["kind"].as_str() {
+                    Some("host") => {
+                        let response=crate::plugins::host(&proc.process,event["request"].clone(),project.clone()).await;
+                        proc.send(json!({"kind":"host","id":event["id"],"result":response})).await?;
+                        continue;
+                    }
+                    Some("permission"|"reserve")=>{
+                        lease.register_call(&event,project.as_deref())?;
+                    }
+                    Some("registry"|"released")=>{}
                     Some("workspace") => {
                         lease.preparing = event["active"].as_bool().ok_or(io::ErrorKind::InvalidData)?;
                         if lease.preparing {
@@ -580,7 +617,7 @@ async fn run(lease: &mut Lease, tx: &mpsc::Sender<String>, payload: Value) -> io
                         continue;
                     }
                     Some("answer"|"error") => return Ok(event),
-                    Some("call") => lease.register_call(event["id"].as_str().ok_or(io::ErrorKind::InvalidData)?)?,
+                    Some("call") => lease.register_call(&event,project.as_deref())?,
                     // File chunks are one way, from this bridge to its local page.
                     // They are never tool results or messages back to the model.
                     Some("artifact") if event["data"].as_str().is_some_and(|data| data.len() <= 128 * 1024) => {}

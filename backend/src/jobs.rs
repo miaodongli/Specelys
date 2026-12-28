@@ -1,14 +1,20 @@
 //! A worker sees only copies of explicitly submitted inputs. The project is
 //! never mounted. File delivery is a separate user/agent-requested operation.
 use crate::{
-    ApiError, local,
+    ApiError,
+    agent::{self, Pool},
+    local,
     platform::{
         files,
         worker::{Workspace, open_output},
     },
     plugins::{self, INVALID, IO, Result},
 };
-use axum::{Json, extract::Multipart, http::StatusCode};
+use axum::{
+    Json,
+    extract::{Multipart, State},
+    http::StatusCode,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -36,8 +42,48 @@ struct Request {
     files: Vec<String>,
     params: Option<Value>,
     project_id: Option<String>,
+    workbench: Option<String>,
     output: Option<String>,
     expected: Option<String>,
+    actor: Option<String>,
+    ticket: Option<String>,
+}
+// A job never inherits a capability just because a package has compute or output.
+// Direct workbench actions are legacy user input on the trusted same-origin GUI.
+struct Access(Option<std::sync::Weak<Value>>);
+impl Access {
+    fn bind(pool: &Pool, req: &Request, project: Option<&str>) -> Result<Self> {
+        match (req.actor.as_deref(), req.ticket.as_deref()) {
+            (None | Some("human"), None) => Ok(Self(None)),
+            (Some("agent"), Some(id)) => {
+                let permit = Self(Some(agent::operation(pool, id).ok_or(DENIED)?));
+                let val = permit.check()?;
+                if project.is_none()
+                    || val["project"].as_str() != project
+                    || val["plugin"] != req.id
+                    || val["operation"] != req.operation
+                    || val["binding"]["generation"] != req.generation
+                    || val["binding"]["document"]
+                        .as_str()
+                        .is_some_and(|d| d != req.document)
+                    || val["output"]
+                        .as_str()
+                        .map(|p| p.strip_prefix("/work/").unwrap_or(p))
+                        != req.output.as_deref()
+                {
+                    return Err(DENIED);
+                }
+                Ok(permit)
+            }
+            _ => Err(DENIED),
+        }
+    }
+    fn check(&self) -> Result<std::sync::Arc<Value>> {
+        match &self.0 {
+            Some(reference) => reference.upgrade().ok_or(DENIED),
+            None => Ok(std::sync::Arc::new(Value::Null)),
+        }
+    }
 }
 fn key(s: &str) -> bool {
     s.len() == 36 && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
@@ -97,13 +143,14 @@ async fn finish(form: &mut Multipart, response: Result<Json<Value>>) -> Result<J
     }
     response
 }
-pub async fn run(mut form: Multipart) -> Result<Json<Value>> {
-    let result = compute(&mut form).await;
+pub async fn run(State(pool): State<Pool>, mut form: Multipart) -> Result<Json<Value>> {
+    let result = compute(&pool, &mut form).await;
     finish(&mut form, result).await
 }
-async fn compute(form: &mut Multipart) -> Result<Json<Value>> {
+async fn compute(pool: &Pool, form: &mut Multipart) -> Result<Json<Value>> {
     let (req, _guard) = parse(form).await?;
-    let (dir, m) = plugins::active(&req.id, &req.generation)?;
+    let permit = Access::bind(pool, &req, req.workbench.as_deref())?;
+    let (dir, m) = plugins::active(&req.id, &req.generation, req.workbench.as_deref())?;
     if !m.permits("compute")
         || (!req.files.is_empty() && !m.permits("input"))
         || !m.operations.iter().any(|op| op.id == req.operation)
@@ -126,7 +173,9 @@ async fn compute(form: &mut Multipart) -> Result<Json<Value>> {
         serde_json::to_vec(&request).map_err(|_| INVALID)?,
     )
     .map_err(|_| IO)?;
+    plugins::verify_worker(&dir, &req.id).await?;
     let outcome = timeout(Duration::from_secs(300), async {
+        permit.check()?;
         let mut worker = job.start(&dir, &[] as &[&str]).map_err(|_| {
             ApiError(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -134,6 +183,9 @@ async fn compute(form: &mut Multipart) -> Result<Json<Value>> {
             )
         })?;
         let receipt = loop {
+            if permit.0.is_some() {
+                permit.check()?;
+            }
             if let Some(receipt) = worker.poll().map_err(|_| FAILURE)? {
                 break receipt;
             }
@@ -157,19 +209,21 @@ async fn compute(form: &mut Multipart) -> Result<Json<Value>> {
         if !result.is_object() {
             return Err(FAILURE);
         }
+        permit.check()?;
         Ok(Json(result))
     })
     .await;
     job.close().map_err(|_| IO)?;
     outcome.map_err(|_| ApiError(StatusCode::GATEWAY_TIMEOUT, "计算超时，已停止此任务。"))?
 }
-pub async fn save(mut form: Multipart) -> Result<Json<Value>> {
-    let result = persist(&mut form).await;
+pub async fn save(State(pool): State<Pool>, mut form: Multipart) -> Result<Json<Value>> {
+    let result = persist(&pool, &mut form).await;
     finish(&mut form, result).await
 }
-async fn persist(form: &mut Multipart) -> Result<Json<Value>> {
+async fn persist(pool: &Pool, form: &mut Multipart) -> Result<Json<Value>> {
     let (req, _guard) = parse(form).await?;
-    let (_, m) = plugins::active(&req.id, &req.generation)?;
+    let permit = Access::bind(pool, &req, req.project_id.as_deref())?;
+    let (_, m) = plugins::active(&req.id, &req.generation, req.project_id.as_deref())?;
     if !m.permits("output")
         || !m
             .operations
@@ -185,8 +239,11 @@ async fn persist(form: &mut Multipart) -> Result<Json<Value>> {
     if form.next_field().await.map_err(|_| INVALID)?.is_some() {
         return Err(INVALID);
     }
-    let info =
-        json!({"source":tmp,"projectId":req.project_id,"path":req.output,"expected":req.expected});
+    let info = {
+        let proof = permit.check()?;
+        json!({"source":tmp,"projectId":req.project_id,"path":req.output,"expected":req.expected,
+            "chat":proof["chat"],"epoch":proof["binding"]["epoch"],"expiry":proof["binding"]["expiry"]})
+    };
     let result = local::invoke("persist", info).await.map_err(|_| IO);
     area.close().map_err(|_| IO)?;
     result

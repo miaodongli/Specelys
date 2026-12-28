@@ -20,6 +20,7 @@ await run(async ({ page, btn, ctx, info, project, visit, models, shot, dir, netw
     await btn('插件').click()
     await btn(name).click()
     await btn('安装').click()
+    if (!oldHost) await btn('安装并启用').click({ timeout: 48000 })
     await btn('打开工作台').click({ timeout: 48000 })
     const iframe = page.locator('iframe[title="' + name + ' 工作台"]')
     await iframe.waitFor()

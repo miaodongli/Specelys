@@ -12,7 +12,9 @@ import {
 } from '@phosphor-icons/react'
 import { Dialog } from './Panels'
 import { PluginIcon } from './PluginIcon'
-import type { Plugin, PluginAction } from './plugins'
+import { forProject, preview, type Plugin, type PluginAction, type Preview } from './plugins'
+import { capabilities } from './Permissions'
+import type { Project } from './library'
 import './marketplace.css'
 
 type Props = {
@@ -20,16 +22,24 @@ type Props = {
   busy: string
   error: string
   loading?: boolean
-  onAction: (id: string, action: PluginAction) => Promise<boolean>
-  onImport: (file: File) => Promise<boolean>
+  project?: Project
+  onAction: (
+    id: string,
+    action: PluginAction,
+    scope?: string,
+    digest?: string,
+    disabled?: boolean,
+  ) => Promise<boolean>
+  onImport: (file: File, scope?: string, digest?: string, disabled?: boolean) => Promise<boolean>
   onOpen: (plugin: Plugin) => void
   onBack: () => void
   initialId?: string
 }
 
-const confirmSource = (name: string) =>
-  window.confirm('导入 ' + name + '？请确认来自可信的插件作者。')
 const actions = {
+  include: '加入当前项目',
+  exclude: '移出当前项目',
+  all: '允许所有项目',
   update: '更新',
   install: '安装',
   enable: '启用',
@@ -52,7 +62,7 @@ function incompatible(p: Plugin) {
   return !!p.broken
 }
 
-function PluginStatus({ plugin }: { plugin: Plugin }) {
+function PluginStatus({ plugin, project }: { plugin: Plugin; project?: Project }) {
   const { installed, enabled, available } = plugin
   return (
     <span className="mp-status" data-enabled={installed && enabled} aria-live="polite">
@@ -60,9 +70,11 @@ function PluginStatus({ plugin }: { plugin: Plugin }) {
         ? '需要修复'
         : installed
           ? enabled
-            ? plugin.update
-              ? '可更新'
-              : '已启用'
+            ? project && !forProject(plugin, project.id)
+              ? '未在此项目启用'
+              : plugin.update
+                ? '可更新'
+                : '已启用'
             : '已停用'
           : available
             ? '可安装'
@@ -172,6 +184,7 @@ function PluginDetails({ plugin }: { plugin: Plugin }) {
 
 export default function Marketplace({
   plugins,
+  project,
   busy,
   error,
   loading,
@@ -181,6 +194,13 @@ export default function Marketplace({
   onBack,
   initialId,
 }: Props) {
+  const [check, showCheck] = useState<{
+    info: Preview
+    file?: File
+    action: 'install' | 'update'
+  }>()
+  const [scope, scopeTo] = useState(project ? 'project' : 'all')
+  const [checking, setChecking] = useState(false)
   const [selected, select] = useState(initialId)
   const file = useRef<HTMLInputElement>(null)
   const [installed, showInstalled] = useState(false)
@@ -193,7 +213,7 @@ export default function Marketplace({
   const position = useRef<{ id: string; top: number } | null>(null)
   const plugin = plugins.find((p) => p.id === selected)
   const active = pending?.id || busy
-  const locked = !!active || !!loading
+  const locked = !!active || !!loading || checking
   const term = query.trim().toLowerCase()
   const visible = plugins.filter(
     (p) =>
@@ -225,14 +245,53 @@ export default function Marketplace({
     }
   }, [selected])
 
-  async function act(action: PluginAction) {
+  async function inspect(source: File | string, action: 'install' | 'update' = 'install') {
+    if (locked) return
+    report('')
+    setChecking(true)
+    try {
+      const info = await preview(source)
+      scopeTo(project ? 'project' : 'all')
+      showCheck({ info, action, file: typeof source === 'string' ? undefined : source })
+    } catch (error) {
+      report(error instanceof Error ? error.message : '插件检查失败。')
+    } finally {
+      setChecking(false)
+    }
+  }
+  async function accept() {
+    if (!check || locked) return
+    const target = scope !== 'all' ? project?.id : undefined
+    showCheck(undefined)
+    if (check.file) {
+      if (await onImport(check.file, target, check.info.digest, scope === 'only')) {
+        showInstalled(true)
+        search('')
+      }
+    } else await act(check.action, target, check.info.digest, scope === 'only')
+  }
+  async function act(
+    action: PluginAction,
+    target = project?.id,
+    digest?: string,
+    disabled?: boolean,
+  ) {
     if (!plugin || locked || sending.current) return
     sending.current = true
     confirm(false)
     report('')
     setPending({ id: plugin.id, action })
     try {
-      if (!(await onAction(plugin.id, action))) report(actions[action] + '未完成，请重试。')
+      if (
+        !(await onAction(
+          plugin.id,
+          action,
+          scope === 'all' && action === 'install' ? undefined : target,
+          digest,
+          disabled,
+        ))
+      )
+        report(actions[action] + '未完成，请重试。')
     } catch {
       report('无法连接 SPS 本机服务，请稍后重试。')
     } finally {
@@ -253,7 +312,7 @@ export default function Marketplace({
       aria-label="插件市场"
       ref={page}
       onKeyDown={(e) => {
-        if (selected && !confirming && e.key === 'Escape') back()
+        if (selected && !confirming && !check && e.key === 'Escape') back()
       }}
     >
       <div className="mp-body">
@@ -290,13 +349,7 @@ export default function Marketplace({
                 onChange={(e) => {
                   const pkg = e.currentTarget.files?.[0]
                   e.currentTarget.value = ''
-                  if (pkg && confirmSource(pkg.name))
-                    void onImport(pkg).then((ok) => {
-                      if (ok) {
-                        showInstalled(true)
-                        search('')
-                      }
-                    })
+                  if (pkg) void inspect(pkg)
                 }}
               />
               <button className="outline" disabled={locked} onClick={() => file.current?.click()}>
@@ -317,6 +370,65 @@ export default function Marketplace({
             </div>
           </>
         )}
+        {checking && (
+          <div className="mp-progress" role="status">
+            正在检查插件包…
+          </div>
+        )}
+        {check && (
+          <Dialog
+            title={check.action === 'update' ? '确认更新' : '检查插件'}
+            close={() => showCheck(undefined)}
+          >
+            <div className="package-check">
+              <strong>
+                {check.info.name} · {check.info.version}
+              </strong>
+              <p>
+                {check.file ? '本地离线包 · ' + check.file.name : '本机软件源'}
+                {check.info.author ? ' · ' + check.info.author : ''}
+              </p>
+              <div>
+                {check.info.permissions.map((p) => (
+                  <p key={p}>{capabilities[p]}</p>
+                ))}
+              </div>
+              {check.action === 'install' ? (
+                <label>
+                  使用范围
+                  <select
+                    aria-label="安装范围"
+                    value={scope}
+                    onChange={(e) => scopeTo(e.target.value)}
+                  >
+                    {project && <option value="project">仅当前项目 · {project.name}</option>}
+                    <option value="all">所有项目</option>
+                    <option value="only">仅安装，暂不启用</option>
+                  </select>
+                </label>
+              ) : (
+                <p>更新会影响使用此插件的所有项目，保留原启用范围。</p>
+              )}
+              <details>
+                <summary>来源与完整性</summary>
+                <p>请核实插件来源。SHA-256 只用于核对内容。</p>
+                <code>{check.info.digest}</code>
+              </details>
+              <div className="mp-confirm">
+                <button className="outline" onClick={() => showCheck(undefined)}>
+                  取消
+                </button>
+                <button className="primary" disabled={locked} onClick={() => void accept()}>
+                  {check.action === 'update'
+                    ? '确认更新'
+                    : scope === 'only'
+                      ? '仅安装'
+                      : '安装并启用'}
+                </button>
+              </div>
+            </div>
+          </Dialog>
+        )}
         {(active || loading) && (
           <div className="mp-progress" role="status">
             <CircleNotch className="spin" />
@@ -330,12 +442,12 @@ export default function Marketplace({
           plugin ? (
             <article className="mp-profile" data-plugin-id={plugin.id}>
               <div className="mp-hero">
-                <PluginIcon id={plugin.id} />
+                <PluginIcon plugin={plugin} />
                 <div className="mp-summary">
                   <h1 tabIndex={-1}>{plugin.name}</h1>
                   <div>{[plugin.author, plugin.category].filter(Boolean).join(' · ')}</div>
                 </div>
-                <PluginStatus plugin={plugin} />
+                <PluginStatus plugin={plugin} project={project} />
               </div>
               <p>{plugin.description}</p>
               <div className="mp-actions">
@@ -345,6 +457,10 @@ export default function Marketplace({
                       <small>
                         {plugin.available ? '请卸载旧版后重新安装。' : '本机缺少兼容的安装包。'}
                       </small>
+                    ) : plugin.enabled && project && !forProject(plugin, project.id) ? (
+                      <button className="primary" disabled={locked} onClick={() => act('include')}>
+                        加入当前项目
+                      </button>
                     ) : plugin.enabled ? (
                       <>
                         <button
@@ -361,6 +477,29 @@ export default function Marketplace({
                         >
                           停用
                         </button>
+                        {project && plugin.projects && (
+                          <button
+                            className="outline"
+                            disabled={locked}
+                            onClick={() => act('exclude')}
+                          >
+                            移出当前项目
+                          </button>
+                        )}
+                        {project && !plugin.projects && (
+                          <button
+                            className="outline"
+                            disabled={locked}
+                            onClick={() => act('include')}
+                          >
+                            仅限当前项目
+                          </button>
+                        )}
+                        {plugin.projects && (
+                          <button className="outline" disabled={locked} onClick={() => act('all')}>
+                            允许所有项目
+                          </button>
+                        )}
                       </>
                     ) : (
                       <button className="primary" disabled={locked} onClick={() => act('enable')}>
@@ -368,7 +507,11 @@ export default function Marketplace({
                       </button>
                     )}
                     {plugin.update && plugin.available && (
-                      <button className="outline" disabled={locked} onClick={() => act('update')}>
+                      <button
+                        className="outline"
+                        disabled={locked}
+                        onClick={() => inspect(plugin.id, 'update')}
+                      >
                         更新至 {plugin.version}
                       </button>
                     )}
@@ -382,7 +525,7 @@ export default function Marketplace({
                     <button
                       className="primary"
                       disabled={locked || !plugin.available}
-                      onClick={() => act('install')}
+                      onClick={() => inspect(plugin.id)}
                     >
                       安装
                     </button>
@@ -428,11 +571,11 @@ export default function Marketplace({
                   select(p.id)
                 }}
               >
-                <PluginIcon id={p.id} />
+                <PluginIcon plugin={p} />
                 <span className="mp-summary">
                   <span className="mp-name">
                     <strong>{p.name}</strong>
-                    <PluginStatus plugin={p} />
+                    <PluginStatus plugin={p} project={project} />
                   </span>
                   <span className="mp-description">{p.description}</span>
                   <span>{[p.category, p.author].filter(Boolean).join(' · ')}</span>

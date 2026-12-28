@@ -1,0 +1,183 @@
+.mode-select .quick-menu > .icon {
+  width: auto;
+  padding: 0 7px;
+  gap: 5px;
+  border-radius: 9px;
+  font-size: var(--meta-size);
+}
+.mode-select .icon svg:first-child {
+  font-size: 17px;
+}
+.mode-select .quick-popup {
+  width: min(266px, calc(100vw - 78px));
+  max-height: min(48dvh, 320px);
+  overflow: auto;
+}
+.mode-select .quick-popup button {
+  font-size: var(--sub-size);
+  text-align: left;
+  white-space: normal;
+}
+.mode-select .quick-popup span {
+  flex: 1;
+}
+.mode-select .quick-popup small {
+  display: block;
+  color: var(--soft);
+  margin-top: 3px;
+  font-size: var(--meta-size);
+}
+@container composer (max-width:550px) {
+  .mode-select .quick-menu > .icon {
+    width: 27px;
+    padding: 0;
+  }
+  .mode-select .icon :is(span, svg:last-child) {
+    display: none;
+  }
+  .mode-select .quick-popup {
+    left: -34px;
+    max-width: calc(100vw - 92px);
+  }
+  .composer .bar .picker {
+    min-width: 0;
+    max-width: calc(100% - 120px);
+  }
+}
+.policy-page {
+  font-size: var(--sub-size);
+  line-height: 1.55;
+  max-height: 70dvh;
+  overflow: auto;
+}
+.settings-content .policy-page {
+  overflow: visible;
+  max-height: none;
+}
+.policy-page .setting-row,
+.grant-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--line);
+}
+.policy-page .setting-row label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  flex: 1;
+}
+.policy-page p,
+.grant-row small,
+.policy-page h4 {
+  margin: 7px 0 0;
+  color: var(--soft);
+}
+.policy-page h4 {
+  margin-top: 25px;
+  font-size: var(--sub-size);
+  color: var(--ink);
+}
+.grant-row > div {
+  flex: 1;
+  min-width: 120px;
+  overflow-wrap: anywhere;
+}
+.grant-row small {
+  display: block;
+  font-size: var(--meta-size);
+}
+.approval-card {
+  background: var(--surface);
+  margin: 0 0 12px;
+  padding: 15px 19px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 0 4px 13px #15254809;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  max-height: min(43dvh, 365px);
+  font-size: var(--sub-size);
+  line-height: 1.6;
+}
+.approval-card header,
+.approval-card footer {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.approval-card header {
+  font-size: var(--ui-size);
+  margin: 0 0 5px;
+}
+.approval-card header svg {
+  color: var(--link);
+  font-size: 20px;
+}
+.approval-card small,
+.approval-card details {
+  display: block;
+  color: var(--soft);
+  font-size: var(--meta-size);
+}
+.approval-card summary {
+  cursor: pointer;
+}
+.approval-card .approval-target {
+  font-size: var(--sub-size);
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+.approval-card footer {
+  margin-top: 10px;
+}
+.approval-card footer button {
+  padding: 7px 12px;
+  border-radius: 9px;
+}
+.approval-card select,
+.policy-page select {
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 9px;
+  color: var(--ink);
+  background: var(--surface);
+  font-size: var(--sub-size);
+}
+
+.approval-card {
+  width: min(100%, 670px);
+  margin-inline: auto;
+  scrollbar-width: thin;
+}
+.approval-card select,
+.package-check select,
+.policy-page select {
+  width: auto;
+}
+.approval-card .primary {
+  font-size: var(--sub-size);
+}
+.approval-card header strong {
+  flex: 1;
+  min-width: 0;
+}
+.approval-card header + *:not(.approval-target) {
+  margin-top: 5px;
+}
+.approval-card footer .grow {
+  min-width: 0;
+}
+.approval-card code {
+  font-size: var(--meta-size);
+  white-space: normal;
+}
+@container composer (max-width:380px) {
+  .mode-select .quick-popup {
+    max-width: calc(100vw - 82px);
+  }
+}

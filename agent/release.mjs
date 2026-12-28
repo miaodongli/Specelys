@@ -115,6 +115,23 @@ function permission(prompts) {
   return grants
 }
 
+// This runs after the irreversible field filter. The reviewer sees only
+// field names and pseudonymous sample labels, never their derived values.
+export function releaseScope(data, prompts) {
+  if (!data) return
+  const fields = new Set(),
+    samples = new Set(),
+    allowed = permission(prompts)
+  for (const row of [data, ...(data.rows ?? [])]) {
+    for (const key of Object.keys(row)) {
+      if (!allowed.has(key) || ['index', 'selectedPeak'].includes(key)) continue
+      fields.add(key)
+      if (row.id && id.test(row.id)) samples.add(row.id)
+    }
+  }
+  if (fields.size) return { fields: [...fields].sort(), samples: [...samples].sort() }
+}
+
 function structural(k, v) {
   if (['id', 'selected', 'reference', 'target'].includes(k) && typeof v === 'string' && id.test(v))
     return v
@@ -279,7 +296,10 @@ const help = new Map([
 export function publicReceipt(raw, call, prompts) {
   // Descriptions and schemas are package metadata. The list of open projects
   // is filtered separately by the same function that prepares a user prompt.
-  if (call?.tool === 'plugin_discover') return raw
+  if (call?.tool === 'plugin_discover')
+    return raw.ok
+      ? { ok: true, code: 'ok', data: raw.data }
+      : { ok: false, code: knownFailures.has(raw.code) ? raw.code : 'plugin_error' }
   const { ok, code, version, resultId } = raw
   const out = { ok, code: ok ? 'ok' : knownFailures.has(code) ? code : 'plugin_error' }
   if (!ok && help.has(out.code)) out.hint = help.get(out.code)

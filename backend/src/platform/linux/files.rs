@@ -59,6 +59,55 @@ pub(crate) fn executable(path: &Path) -> bool {
     path.symlink_metadata()
         .is_ok_and(|m| m.is_file() && m.nlink() == 1 && m.permissions().mode() & 0o100 != 0)
 }
+// Do not execute a package to discover its target. A script can depend on
+// additional runtimes, so only its launcher format is verified here.
+pub(crate) fn worker_identity(path: &Path) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.nlink() != 1 || meta.mode() & 0o100 == 0 || meta.len() > 1 << 30 {
+        return None;
+    }
+    let mut buf = [0u8; 65536];
+    let first = usize::try_from(meta.len().min(256)).ok()?;
+    file.read_exact(&mut buf[..first]).ok()?;
+    let header = &buf[..first];
+    if header.starts_with(b"#!") {
+        let line = header[2..].split(|&x| x == b'\n').next()?;
+        let interpreter = std::str::from_utf8(line)
+            .ok()?
+            .split_ascii_whitespace()
+            .next()?;
+        if !interpreter.starts_with('/') || line.contains(&b'\r') {
+            return None;
+        }
+    } else if first < 64
+        || !header.starts_with(b"\x7fELF\x02\x01\x01")
+        || header[18..20] != 62u16.to_le_bytes()
+        || !matches!(u16::from_le_bytes([header[16], header[17]]), 2 | 3)
+    {
+        return None;
+    }
+    let mut hash = Sha256::new();
+    hash.update(header);
+    let mut left = meta.len() - first as u64;
+    while left > 0 {
+        let n = file.read(&mut buf).ok()?;
+        if n == 0 {
+            return None;
+        }
+        left = left.checked_sub(n as u64)?;
+        hash.update(&buf[..n]);
+    }
+    if file.read(&mut buf[..1]).ok()? != 0 {
+        return None;
+    }
+    Some(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
 pub(crate) fn nonce() -> io::Result<[u8; 16]> {
     let mut bytes = [0; 16];
     File::open("/dev/urandom")?.read_exact(&mut bytes)?;

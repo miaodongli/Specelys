@@ -135,17 +135,47 @@ const tabular = new RegExp(
 )
 const dataKeys =
   /(?:^|[\s{,<>])["']?(?:raw|spectrum|spectra|points|readings|samples|wavenumber|x_values|y_values|intensities|signal|absorbance|counts|binding.energy|xydata|data_points|arrays|traces)["']?\s*(?:[=:>])/im
+// Private encodings remain private in code and comments as well as notes.
+// Scan tokens in one pass. Recognise folded data without decoding its bytes.
+export function encodedContent(text) {
+  if (
+    /data:[^,\r\n]{0,128};base64,|-----BEGIN [^\n]{1,45}PRIVATE KEY-----|\bsk-[\w-]{12,}/i.test(
+      text,
+    )
+  )
+    return true
+  let folded = 0
+  for (const found of text.matchAll(/[a-zA-Z0-9+/_-]{32,}={0,2}|(?:\\x[a-f\d]{2}){12,}/g)) {
+    const token = found[0]
+    if (
+      token.startsWith('\\x') ||
+      token.length >= 128 ||
+      /^(?:iVBORw0KGgo|\/9j\/|UEsDB|H4sI)/.test(token)
+    )
+      return true
+    if (token.length >= 40 && /[A-Z0-9+/]/.test(token)) {
+      folded += token.length
+      if (folded >= 160) return true
+    }
+  }
+  return false
+}
 export function ordinaryContent(path, bytes, kind = fileKind(path)) {
   if (!['code', 'config', 'document'].includes(kind)) return false
   const ext = suffix(path)
   if (ext === 'pdf')
-    return bytes.subarray(0, 5).toString() === '%PDF-' && !bytes.includes('/EmbeddedFile')
+    return (
+      bytes.subarray(0, 5).toString() === '%PDF-' &&
+      !bytes.includes('/EmbeddedFile') &&
+      !bytes.includes('/Image')
+    )
   if (ext === 'docx')
     return (
       bytes[0] === 80 &&
       bytes[1] === 75 &&
       bytes.includes('word/document.xml') &&
-      !bytes.includes('word/embeddings/')
+      !bytes.includes('word/embeddings/') &&
+      !bytes.includes('word/media/')
     )
   if (bytes.includes(0)) return false
   const text = bytes.toString('utf8')
@@ -156,7 +186,12 @@ export function ordinaryContent(path, bytes, kind = fileKind(path)) {
   )
     return false
   if (hasTable(text, kind === 'code')) return false
-  if (kind === 'code') return true
+  if (encodedContent(text)) return false
+  if (kind === 'code') {
+    if (dataKeys.test(text) && /(?:[-+]?\d{1,32}(?:\.\d{1,32})?\s*[,;]\s*){3}[-+]?\d/.test(text))
+      return false
+    return true
+  }
   if (text.includes('\ufffd') || /-----BEGIN [^\n]{1,45}PRIVATE KEY-----/.test(text)) return false
   if (
     (kind === 'config' && dataKeys.test(text)) ||

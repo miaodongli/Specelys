@@ -165,3 +165,165 @@ test('升级解包期间服务中断，重启可用旧版本，清理本次暂�
   assert.equal((await s.manage('update')).status, 200)
   assert.equal((await s.state()).installedVersion, '1.2.0')
 })
+
+test('同版本换包不能使用旧确认，新安装仅指定项目可用，凭据不能伪造', async (t) => {
+  const { home, id, headers, url, post, first, state, run } = await sandbox(t, { absent: true })
+  const project = crypto.randomUUID(),
+    other = crypto.randomUUID()
+  const send = (endpoint, bytes) =>
+    fetch(url + '/api/plugins/' + endpoint, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/gzip' },
+      body: bytes,
+    })
+  const preview = await (await send('preview', first.bytes)).json()
+  assert.equal(preview.digest, first.info.sha256)
+  assert.equal(preview.id, id)
+  assert.equal((await state()).installed, false)
+  const replacement = makePackage(home, '1.0.0', { manifest: { name: 'unrelated new bytes' } })
+  assert.equal(
+    (await send('import?project=' + project + '&digest=' + preview.digest, replacement.bytes))
+      .status,
+    409,
+  )
+  assert.equal((await state()).installed, false)
+  assert.equal(
+    (await send('import?project=' + project + '&digest=' + preview.digest, first.bytes)).status,
+    200,
+  )
+  const record = await state()
+  assert.deepEqual(record.projects, [project])
+  const describe = (p) =>
+    fetch(url + '/api/plugins/' + id + '/' + record.generation + '?project=' + p, { headers })
+  assert.equal((await describe(project)).status, 200)
+  assert.equal((await describe(other)).status, 403)
+  assert.equal((await run({ fields: { workbench: other } })).status, 403)
+  assert.equal(
+    (await run({ fields: { actor: 'agent', ticket: crypto.randomUUID(), workbench: project } }))
+      .status,
+    403,
+  )
+  assert.equal((await run({ fields: { actor: 'agent', workbench: project } })).status, 403)
+  assert.equal((await run({ fields: { actor: 'human', workbench: project } })).status, 200)
+  assert.equal(
+    (
+      await post('/api/plugins', {
+        id,
+        generation: record.generation,
+        action: 'include',
+        project: other,
+      })
+    ).status,
+    200,
+  )
+  assert.equal((await describe(project)).status, 409)
+  const updated = await state()
+  assert.deepEqual(updated.projects, [project, other])
+  assert.equal(
+    (await post('/api/plugins', { id, generation: updated.generation, action: 'exclude', project }))
+      .status,
+    200,
+  )
+  assert.equal((await run({ fields: { workbench: project } })).status, 403)
+  assert.equal((await run({ fields: { workbench: other } })).status, 200)
+})
+test('可仅安装、随后启用，修改已核实清单不能扩展能力', async (t) => {
+  const { url, id, headers, post, first, state, plugin } = await sandbox(t, { absent: true })
+  const project = crypto.randomUUID()
+  const response = await fetch(
+    url + '/api/plugins/import?project=' + project + '&disabled=true&digest=' + first.info.sha256,
+    {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/gzip' },
+      body: first.bytes,
+    },
+  )
+  assert.equal(response.status, 200)
+  const record = await state()
+  assert.ok(record.installed && !record.enabled)
+  assert.equal(
+    (await post('/api/plugins', { id, project, action: 'enable', generation: record.generation }))
+      .status,
+    200,
+  )
+  const current = await state()
+  assert(current.enabled)
+  const manifest = join(plugin, 'sps.json')
+  writeFileSync(manifest, readFileSync(manifest, 'utf8') + ' ')
+  const res = await fetch(
+    url + '/api/plugins/' + id + '/' + current.generation + '?project=' + project,
+    { headers },
+  )
+  assert.equal(res.status, 409)
+})
+
+test('不执行不兼容的计算入口，安装后计算程序被替换时拒绝启动', async (t) => {
+  const { home, plugin, first, offline, run } = await sandbox(t, { absent: true })
+  const windows = makePackage(home, '1.0.0', { program: 'MZ not compatible' })
+  const foreign = Buffer.alloc(64)
+  foreign.set([127, 69, 76, 70, 2, 1, 1])
+  foreign.writeUInt16LE(183, 18)
+  const other = makePackage(home, '1.0.0', { program: foreign })
+  for (const pkg of [windows, other]) assert.equal((await offline(pkg.bytes)).status, 422)
+  assert.equal((await offline(first.bytes)).status, 200)
+  assert.equal((await run()).status, 200)
+  writeFileSync(join(plugin, 'run'), '#!/bin/sh\necho "{}" >response.json\n')
+  assert.equal((await run()).status, 409)
+})
+
+test('v1 页面 16 MiB 边界与独立 PNG 图标限额互不挤占，不在宿主加载其他格式', async (t) => {
+  const { home, plugin, id, url, headers, state, offline } = await sandbox(t, { absent: true })
+  const pixel = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    'base64',
+  )
+  const build = (size) =>
+    makePackage(home, '1.0.0', {
+      extra(dir) {
+        const title = '<title>Demo</title>'
+        writeFileSync(join(dir, 'index.html'), title.padEnd(size, ' '))
+        writeFileSync(join(dir, 'icon.png'), pixel)
+        return ['icon.png']
+      },
+    })
+  const limit = 16 * 1024 * 1024
+  assert.equal((await offline(build(limit + 1).bytes)).status, 422)
+  assert.equal((await state()).installed, false)
+  assert.equal((await offline(build(limit).bytes)).status, 200)
+  const current = await state()
+  assert.equal(current.artwork, true)
+  const read = () => fetch(url + '/icons/' + id + '/' + current.generation, { headers })
+  const icon = await read()
+  assert.equal(icon.headers.get('Content-Type'), 'image/png')
+  assert.equal(icon.headers.get('X-Content-Type-Options'), 'nosniff')
+  assert.deepEqual(Buffer.from(await icon.arrayBuffer()), pixel)
+  const big = Buffer.from(pixel)
+  big.writeUInt32BE(513, 16)
+  for (const fake of [
+    big,
+    Buffer.concat([pixel, Buffer.alloc(128 << 10)]),
+    Buffer.from('<svg><script/></svg>'),
+  ]) {
+    writeFileSync(join(plugin, 'icon.png'), fake)
+    assert.equal((await state()).artwork, false)
+    assert.equal((await read()).status, 422)
+    assert.equal((await state()).enabled, true)
+  }
+})
+
+test('无项目列表和内容指纹的 v1 原有安装记录保持可用，切换后旧代次失效', async (t) => {
+  const { plugin, state, run, manage } = await sandbox(t)
+  const file = join(plugin, '.sps-installed.json')
+  const record = JSON.parse(readFileSync(file, 'utf8'))
+  const { id, version, enabled, generation, digest } = record
+  const old = JSON.stringify({ id, version, enabled, generation, digest })
+  writeFileSync(file, old)
+  assert.equal((await state()).enabled, true)
+  assert.equal((await run({ fields: { workbench: crypto.randomUUID() } })).status, 200)
+  assert.equal(readFileSync(file, 'utf8'), old)
+  assert.equal((await manage('disable')).status, 200)
+  assert.equal((await run({ generation })).status, 409)
+  assert.equal((await manage('enable')).status, 200)
+  assert.equal((await run()).status, 200)
+  assert.equal((await run({ generation })).status, 409)
+})

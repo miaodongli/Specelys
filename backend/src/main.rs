@@ -60,16 +60,13 @@ async fn main() -> io::Result<()> {
 fn router(root: PathBuf, port: u16, life: lifecycle::Lifecycle) -> Router {
     Router::new()
         .route("/api/status", get(plugins::status))
+        .route(
+            "/api/plugins/preview",
+            post(plugins::preview).layer(DefaultBodyLimit::max(plugins::MAX_ARCHIVE)),
+        )
+        .route("/icons/{id}/{generation}", get(plugins::icon))
         .route("/api/plugins/{id}/{generation}", get(plugins::describe))
         .route("/extensions/{id}/{generation}", get(plugins::gui))
-        .route(
-            "/api/plugins/run",
-            post(jobs::run).layer(DefaultBodyLimit::max(jobs::LIMIT)),
-        )
-        .route(
-            "/api/plugins/save",
-            post(jobs::save).layer(DefaultBodyLimit::max(jobs::LIMIT)),
-        )
         .route(
             "/api/plugins/import",
             post(plugins::import).layer(DefaultBodyLimit::max(plugins::MAX_ARCHIVE)),

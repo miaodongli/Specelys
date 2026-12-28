@@ -8,11 +8,11 @@ export type ThemeSetting = Theme | 'system'
 const palettes = {
   light: {
     surface: '#ffffff',
-    text: '#232427',
-    muted: '#68696e',
-    border: '#e9e9ec',
-    accent: '#18191c',
-    wash: '#f8f8f8',
+    text: '#0f172a',
+    muted: '#64748b',
+    border: '#e2e8f0',
+    accent: '#152035',
+    wash: '#f5f6f8',
     onAccent: '#ffffff',
   },
   dark: {

@@ -71,7 +71,7 @@ export function Workbench({
               const slot = open.find((s) => s.plugin.id === p.id)
               return (
                 <button key={p.id} className="wb-tool" aria-label={p.name} onClick={() => start(p)}>
-                  <PluginIcon id={p.id} />
+                  <PluginIcon plugin={p} />
                   <span>
                     <strong>{p.name}</strong>
                     {slot && (
@@ -158,7 +158,7 @@ export function Frames({
               {slot.running.size ? (
                 <CircleNotch className="spin" />
               ) : (
-                <PluginIcon id={slot.plugin.id} />
+                <PluginIcon plugin={slot.plugin} compact />
               )}
               {slot.plugin.name}
               {slot.snapshot.dirty && (
@@ -221,7 +221,13 @@ export function Frames({
           key={slot.instance}
           title={slot.plugin.name + ' 工作台'}
           hidden={!visible || slot !== current}
-          src={'/extensions/' + slot.plugin.id + '/' + slot.plugin.generation}
+          src={
+            '/extensions/' +
+            slot.plugin.id +
+            '/' +
+            slot.plugin.generation +
+            (slot.plugin.projects ? '?project=' + encodeURIComponent(slot.project.id) : '')
+          }
           onLoad={(e) => desk.connect(slot, e.currentTarget)}
         />
       ))}

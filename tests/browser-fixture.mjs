@@ -40,6 +40,7 @@ mkdirSync(join(project, 'results'))
 writeFileSync(join(project, 'source.txt'), 'SPS FILE ' + randomUUID())
 const event = (obj) => console.log(JSON.stringify(obj))
 const queue = []
+let reviewDecision = 'allow'
 let observation,
   count = 0,
   waiting,
@@ -67,6 +68,17 @@ const fixture = createServer(async (req, res) => {
     for await (const bytes of req) raw += bytes
     if (offline) return res.destroy()
     const body = JSON.parse(raw)
+    if (body.stream === false && typeof body.input === 'string') {
+      const summary = JSON.parse(body.input)
+      assert(body.store === false && !body.tools && summary.operation && summary.request)
+      assert(!/NEVER_VISIBLE|HIDDEN_FILE|file:\/\/|Bearer |sps-local-fixture|\/home\//.test(raw))
+      event({ type: 'review', kind: summary.operation.kind })
+      return res.writeHead(200, { 'content-type': 'application/json' }).end(
+        JSON.stringify({
+          output: [{ type: 'message', content: [{ type: 'output_text', text: reviewDecision }] }],
+        }),
+      )
+    }
     const step = queue.shift()
     assert(step, 'Unexpected model call')
     const n = ++count,
@@ -92,6 +104,17 @@ const fixture = createServer(async (req, res) => {
       )
       return
     }
+    // Resolve opaque capabilities from the renderer-visible test exchange.
+    if (step.args?.source === '@source')
+      step.args.source = JSON.stringify(body.input.filter((i) => i.role === 'user').at(-1)).match(
+        /src_[a-f0-9]{20}/,
+      )?.[0]
+    if (step.args?.candidate === '@candidate') {
+      const prior = JSON.parse(last.output)
+      step.args.candidate = prior.candidate ?? prior.items?.[0]?.candidate
+    }
+    if (step.args?.params?.base === '@version')
+      step.args.params.base = JSON.parse(last.output).version
     if (step.args?.params?.resultId === '@last')
       step.args.params.resultId = JSON.parse(last.output).resultId
     if (step.hold) {
@@ -176,6 +199,10 @@ input.on('line', (line) => {
   if (message.offline) {
     offline = true
     event({ type: 'offline' })
+  }
+  if (message.review) {
+    reviewDecision = message.review
+    event({ type: 'reviewSet' })
   }
   if (message.queue) {
     queue.push(...message.queue)

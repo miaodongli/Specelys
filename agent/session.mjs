@@ -1,3 +1,11 @@
+import { Dispatch } from './permissions/dispatch.mjs'
+import {
+  managementTools,
+  managementInstructions,
+  isManagement,
+  refusal,
+} from './permissions/tools.mjs'
+import { digest } from './research/records.mjs'
 import { enabled } from './research/records.mjs'
 import { fingerprint } from './research/evidence.mjs'
 import { restricted } from './research/view.mjs'
@@ -11,7 +19,7 @@ import {
   verifyWorkFd,
   protectedProjectPaths,
 } from './library.mjs'
-import { privateOperation, localOnly } from './release.mjs'
+import { privateOperation, localOnly, releaseScope } from './release.mjs'
 import { needsClarification } from './identify.mjs'
 import { ProjectView } from './project-view.mjs'
 import { randomUUID } from 'node:crypto'
@@ -148,11 +156,16 @@ export class Session {
         instructions:
           (research ? researchInstructions + '\n' : '') +
           instructions +
+          (context.host ? '\n' + managementInstructions : '') +
           (context.work
             ? '\n当前已选择项目。/work 是普通源码与文档的隔离工作副本，允许命令、读取、编辑，改动提交回项目。原始数据不在副本中。通过 plugin_discover 的 inputs=true 看本地识别结果。用 plugin_call 的 files 传项目相对路径给本机插件，无须也不得用命令读取、提取或重建原始文件。tier 1 按格式选择，tier 2 为元数据线索，冲突或 tier 3 未确认时直接问用户类型和列含义，不要试读或尝试多个插件。'
             : '\n当前未选择项目，/work 是本轮会话的临时目录，释放后不保留。'),
 
-        tools: research ? [...tools, researchTool] : tools,
+        tools: [
+          ...tools,
+          ...(context.host ? managementTools : []),
+          ...(research ? [researchTool] : []),
+        ],
         history: context.pairs,
       })
     }
@@ -173,6 +186,19 @@ export class Session {
       transfers: new AbortController(),
     }
 
+    if (context.host) {
+      this.active.dispatch = new Dispatch({
+        context,
+        config,
+        active: this.active,
+        emit: this.emit,
+        expire: () => {
+          clearTimeout(this.active.timer)
+          this.expire()
+        },
+      })
+      if (context.references.size) this.active.exposed = true
+    }
     this.expire()
     await this.thread.start(text, reasoning)
   }
@@ -182,8 +208,11 @@ export class Session {
     old?.close()
   }
   expire() {
-    const until = this.context?.research?.expiry
-    if (!until || !this.active) return
+    const until = Math.min(
+      this.context?.research?.expiry || Infinity,
+      this.active?.dispatch?.auth.expiry ?? Infinity,
+    )
+    if (!Number.isFinite(until) || !this.active) return
     const left = until - Date.now()
     if (left > 0) {
       this.active.timer = setTimeout(() => this.expire(), Math.min(2147483647, left)).unref()
@@ -198,7 +227,10 @@ export class Session {
     if (notice) {
       active.exposed = true
       active.state = undefined
-    } else active.prompts.push(update)
+    } else {
+      active.prompts.push(update)
+      active.dispatch?.auth.steer()
+    }
     return true
   }
   event(event) {
@@ -206,6 +238,23 @@ export class Session {
       this.view?.close()
       this.workspace?.close()
       this.finish('error', '本机 Agent 进程已断开，工作台操作已保留。')
+      return
+    }
+    if (event.kind === 'answer' && this.active?.dispatch && this.active.changed) {
+      const active = this.active
+      void this.approvedSync(active)
+        .then(() => {
+          if (this.active === active) this.finish('answer', event.text)
+        })
+        .catch((error) => {
+          if (this.active === active)
+            this.finish(
+              'error',
+              error instanceof PublicError
+                ? error.message
+                : '未获写回许可或目标已改变，未提交剩余修改。',
+            )
+        })
       return
     }
     if (event.kind === 'answer' || event.kind === 'error')
@@ -245,6 +294,19 @@ export class Session {
       }
       return this.thread.respond(id, output)
     }
+    if (active.dispatch && isManagement(tool)) {
+      void active.dispatch
+        .manage(tool, args)
+        .then((result) => {
+          if (this.active !== active) return
+          active.dispatch.auth.check()
+          this.thread.respond(id, result)
+        })
+        .catch((error) => {
+          if (this.active === active) this.thread.respond(id, refusal(error))
+        })
+      return
+    }
     const generated = tool === 'plugin_call' && args && Object.hasOwn(args, 'files')
     if (!allowed(tool, args)) {
       if (!generated) return this.thread.reject(id)
@@ -252,8 +314,25 @@ export class Session {
     }
     if (tool === 'plugin_call' && privateOperation(args))
       return this.thread.respond(id, localOnly())
+    if (active.dispatch && tool === 'plugin_discover' && args.plugin) active.exposed = true
     if (tool === 'plugin_discover' && args.inputs === true) {
       return this.thread.respond(id, this.view?.catalog(args.offset) ?? failure('no_project'))
+    }
+    if (active.dispatch && tool === 'plugin_call') {
+      const send = async () => {
+        if (this.active !== active) return
+        if (generated) await this.approvedSync(active)
+        const binding = await active.dispatch.permit(args, this.view)
+        if (this.active !== active) return
+        if (generated) return this.deliver(active, id, args, binding)
+        this.forward(id, tool, args, binding)
+      }
+      const fail = (error) => {
+        if (this.active === active) this.thread.respond(id, refusal(error))
+      }
+      if (generated) this.transfers = this.transfers.then(send).catch(fail)
+      else void send().catch(fail)
+      return
     }
     if (generated) {
       // Only one bounded batch is buffered at a time, even for parallel Core calls.
@@ -264,23 +343,33 @@ export class Session {
         })
       return
     }
-    const reportId = randomUUID()
-    this.pending.set(reportId, { rpcId: id, tool, args })
-    this.emit({ kind: 'call', id: reportId, tool, args })
+    this.forward(id, tool, args)
   }
-  async deliver(active, rpcId, args) {
+  forward(id, tool, args, binding) {
+    const reportId = randomUUID()
+    this.pending.set(reportId, { rpcId: id, tool, args, binding })
+    this.emit({ kind: 'call', id: reportId, tool, args, ...(binding ? { binding } : {}) })
+  }
+  async deliver(active, rpcId, args, binding) {
     const signal = active.transfers.signal
     if (signal.aborted) return
     if (!this.workspace) return this.thread.respond(rpcId, failure('workspace_unavailable'))
     const origin = this.context.work ? 'project' : 'generated'
-    if (this.view && this.active?.changed) this.sync()
-    const batch = await this.workspace.collect(
-      args.files,
-      signal,
-      this.view ? (path, file) => this.view.authorize(path, file) : undefined,
-    )
+    if (this.view && active.changed) {
+      if (active.dispatch) await this.approvedSync(active)
+      else this.sync()
+    }
+    const external = args.files.some((p) => active.dispatch?.inputs.has(p))
+    const batch = external
+      ? await active.dispatch.collect(args.files, this.workspace, this.view)
+      : await this.workspace.collect(
+          args.files,
+          signal,
+          this.view ? (path, file) => this.view.authorize(path, file) : undefined,
+        )
     if (signal.aborted) return
     if (!batch.ok) return this.thread.respond(rpcId, batch)
+    active.dispatch?.auth.check()
     const id = randomUUID()
     for (const [index, file] of batch.files.entries()) {
       for (let offset = 0; offset < file.bytes.length; offset += chunkSize) {
@@ -290,13 +379,15 @@ export class Session {
       }
     }
     if (signal.aborted) return
-    this.pending.set(id, { rpcId, tool: 'plugin_call', args })
+    active.dispatch?.auth.check()
+    this.pending.set(id, { rpcId, tool: 'plugin_call', args, binding })
     await this.emit({
       kind: 'call',
       id,
       tool: 'plugin_call',
       // Project-relative references go only to this local workbench, never into the tool receipt.
-      ...(origin === 'project'
+      ...(binding ? { binding } : {}),
+      ...(!external && origin === 'project'
         ? {
             projectPaths: args.files.map((path) =>
               path
@@ -311,13 +402,28 @@ export class Session {
     })
   }
   report({ id, result }) {
+    if (this.active?.dispatch?.answer(id, result)) return
     const call = this.pending.get(id)
     if (!call) return
     this.pending.delete(id)
     if (!activeContext(this.context)) return this.finish('error', '研究授权已更换，请重新发送。')
     let output
     try {
+      this.active?.dispatch?.auth.check()
+      if (call.binding && result?.data !== undefined && call.binding.mode !== 'read')
+        throw new PublicError('回执不在本次操作范围内。')
       output = receipt(result, call, this.active?.prompts)
+      if (call.binding && this.active?.dispatch) {
+        this.active.dispatch.auth.record(
+          {
+            kind: 'plugin_call',
+            plugin: call.args.plugin,
+            generation: call.binding.generation,
+            resource: call.args.operation,
+          },
+          output.ok ? 'completed' : 'failed',
+        )
+      }
     } catch {
       output = { ok: false, code: 'invalid_receipt' }
     }
@@ -325,6 +431,55 @@ export class Session {
       this.active.exposed = true
       // Browser document IDs are used locally, never forwarded as receipt fields.
       if (result?.board) this.active.state = result.board
+      const active = this.active
+      const release = releaseScope(output.data, active.prompts)
+      if (active.dispatch && release && call.binding) {
+        const { auth } = active.dispatch
+        const { plugin, operation } = call.args
+        const board = active.state?.plugins?.find((p) => p.id === plugin)
+        if (!board?.document || board.version !== output.version)
+          return this.thread.respond(call.rpcId, { ok: false, code: 'stale' })
+        const spec = {
+          kind: 'derived',
+          label: '向当前模型提供派生字段',
+          plugin,
+          operation,
+          generation: call.binding.generation,
+          document: board.document,
+          ...release,
+          resource: digest([output.resultId, output.version, release.samples]),
+          effect: '仅提供本次请求中的字段',
+          target:
+            release.fields.join('、') +
+            (release.samples.length ? ' · ' + release.samples.join('、') : '') +
+            ' · ' +
+            this.config.model,
+        }
+        void auth
+          .require(spec)
+          .then(async () => {
+            if (this.active !== active) return
+            const info = await this.context.host({ action: 'authorize', plugin, operation })
+            auth.check()
+            const current = active.state?.plugins?.find((p) => p.id === plugin)
+            if (
+              info.generation !== spec.generation ||
+              current?.document !== spec.document ||
+              current.version !== output.version
+            )
+              return this.thread.respond(call.rpcId, { ok: false, code: 'stale' })
+            if (this.active === active) this.reply(call, output)
+          })
+          .catch((e) => {
+            if (this.active === active) this.thread.respond(call.rpcId, refusal(e))
+          })
+        return
+      }
+    }
+    this.reply(call, output)
+  }
+  reply(call, output) {
+    if (call.tool === 'plugin_call' && output.ok && this.active) {
       try {
         const refs = researchEvidence(this.context, this.active.state, call.args.plugin, output)
         if (refs.length) output.references = refs.slice(0, 24)
@@ -333,6 +488,27 @@ export class Session {
       }
     }
     this.thread.respond(call.rpcId, output)
+  }
+  async approvedSync(active) {
+    if (this.active !== active || !this.view || !active.changed) return
+    const plan = this.view.changes()
+    if (plan.size) {
+      const auth = active.dispatch.auth
+      const overwrites = [...plan.values()].some((x) => x.original)
+      const spec = {
+        kind: overwrites ? 'overwrite' : 'write',
+        resource: digest([...plan]),
+        label: overwrites ? '替换项目文件' : '写入新文件',
+        overwrites,
+        effect: '提交工作副本的 ' + plan.size + ' 个文件',
+        target: [...plan.keys()].join('、'),
+      }
+      await auth.require(spec)
+      auth.check()
+      this.view.flush(plan, () => auth.check())
+      auth.record(spec, 'committed')
+    }
+    active.changed = false
   }
   sync() {
     if (!this.view || !this.active?.changed) return
@@ -347,6 +523,8 @@ export class Session {
     }
     if (kind === 'answer') {
       try {
+        if (this.active.dispatch && this.active.changed)
+          throw new PublicError('项目写回范围已改变，未继续提交。')
         this.sync()
       } catch (error) {
         kind = 'error'

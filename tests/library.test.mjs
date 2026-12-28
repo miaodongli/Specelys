@@ -1,3 +1,5 @@
+import { Readable } from 'node:stream'
+import { createInterface } from 'node:readline'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -168,14 +170,30 @@ test(
         body: JSON.stringify(data),
         signal: AbortSignal.timeout(20000),
       })
+      if (route === 'agent') {
+        const events = []
+        for await (const line of createInterface({
+          input: Readable.fromWeb(resp.body),
+          crlfDelay: Infinity,
+        })) {
+          assert(!line.includes(key))
+          const event = JSON.parse(line)
+          events.push(event)
+          if (event.kind === 'permission') {
+            assert.equal(event.details.kind, 'overwrite')
+            assert.match(event.details.target, /note\.txt/)
+            assert.match(event.details.target, /report\.md/)
+            await post('agent/report', {
+              id: event.id,
+              result: { proof: event.proof, choice: 'once' },
+            })
+          }
+        }
+        return events
+      }
       const raw = await resp.text()
       assert.equal(resp.ok, true, raw.slice(0, 110))
       assert.ok(!raw.includes(key))
-      if (route === 'agent')
-        return raw
-          .trim()
-          .split('\n')
-          .map((x) => JSON.parse(x))
       const result = raw && JSON.parse(raw)
       if (result?.error) throw Error(result.error)
       return result

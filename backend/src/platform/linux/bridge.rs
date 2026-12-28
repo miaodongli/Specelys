@@ -64,6 +64,21 @@ impl BridgeProcess {
             .spawn()?;
         Ok(Self { child, work: None })
     }
+    /// Duplicate only a regular file pinned by our own (still leased) child.
+    /// The descriptor stays open until this request has been answered.
+    pub(crate) fn package_file(&self, fd: u32) -> io::Result<std::fs::File> {
+        use std::os::unix::fs::MetadataExt;
+        let pid = self.child.id().ok_or(io::ErrorKind::BrokenPipe)?;
+        if fd < 3 {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let file = std::fs::File::open(format!("/proc/{pid}/fd/{fd}"))?;
+        let meta = file.metadata()?;
+        if !meta.is_file() || meta.nlink() != 1 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(file)
+    }
     pub(crate) fn pipes(&mut self) -> (ChildStdin, ChildStdout) {
         (
             self.child.stdin.take().expect("piped stdin"),

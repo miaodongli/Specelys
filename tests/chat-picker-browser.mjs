@@ -216,6 +216,13 @@ async function desktop() {
         const body = req.postDataJSON()
         if (req.url() === library && ['index', 'preference'].includes(body.action))
           return route.continue()
+        if (req.url() === library && body.action === 'permissions') {
+          // Even an empty workspace now reads its effective preference. Keep
+          // the model picker unable to grant, revoke or change any scope.
+          assert.equal(req.method(), 'POST')
+          assert.deepEqual(body, { action: 'permissions', op: 'view', projectId: '' })
+          return route.continue()
+        }
         if (req.url() === connections && body.action === 'list') return route.continue()
         if (req.url() === connections && body.action === 'refresh' && body.provider === 'codex') {
           if (++refreshCount > 1) return route.continue()
