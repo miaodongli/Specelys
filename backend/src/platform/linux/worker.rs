@@ -1,6 +1,6 @@
 //! Linux isolation shared by local plugins. The only host directory the
 //! worker may modify is the private workspace of this particular request.
-use crate::scratch::{self, Scratch};
+use super::scratch::{self, Scratch};
 use std::{
     env,
     ffi::OsStr,
@@ -17,15 +17,62 @@ use std::{
 const MAX_DIAGNOSTIC: u64 = 1024 * 1024;
 const MAX_OUTPUT: u64 = 1024 * 1024 * 1024;
 
+// Cache only the verified binary identity, never a result or a permission.
+// A new inode, metadata change or new expected digest requires a fresh read.
+#[derive(Clone, Eq, PartialEq)]
+struct Verified {
+    dev: u64,
+    ino: u64,
+    ctime: i64,
+    nanos: i64,
+    size: u64,
+    digest: String,
+}
 fn sandbox() -> io::Result<PathBuf> {
+    use std::sync::Mutex;
+    static VERIFIED: Mutex<Option<Verified>> = Mutex::new(None);
+
     let root = env::var_os("SPS_WEB_ROOT").ok_or(io::ErrorKind::NotFound)?;
-    let bin = Path::new(&root)
+    let vendor = Path::new(&root)
         .parent()
         .ok_or(io::ErrorKind::NotFound)?
         .canonicalize()?
-        .join("vendor/codex/codex-resources/bwrap");
-    if bin.canonicalize()? != bin || !bin.is_file() {
-        return Err(io::ErrorKind::InvalidInput.into());
+        .join("vendor");
+    let invalid = || io::Error::from(io::ErrorKind::InvalidData);
+    let lock = super::files::read_file(&vendor.join("runtime-lock.json"), 256 << 10)
+        .ok_or_else(invalid)?;
+    let info: serde_json::Value = serde_json::from_slice(&lock)?;
+    let role = info["roles"]["sandbox"].as_str().ok_or_else(invalid)?;
+    if info["platform"] != "linux-x64"
+        || !role.split('/').all(|x| {
+            !x.is_empty()
+                && !x.starts_with('.')
+                && x.bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"-._".contains(&c))
+        })
+    {
+        return Err(invalid());
+    }
+    let bin = vendor.join("codex").join(role);
+    if bin.canonicalize()? != bin || !super::files::executable(&bin) {
+        return Err(invalid());
+    }
+    let metadata = bin.symlink_metadata()?;
+    let identity = Verified {
+        dev: metadata.dev(),
+        ino: metadata.ino(),
+        ctime: metadata.ctime(),
+        nanos: metadata.ctime_nsec(),
+        size: metadata.len(),
+        digest: info["files"][role].as_str().ok_or_else(invalid)?.to_owned(),
+    };
+    let mut cache = VERIFIED.lock().map_err(|_| invalid())?;
+    if cache.as_ref() != Some(&identity) {
+        let bytes = super::files::read_file(&bin, 8 << 20).ok_or_else(invalid)?;
+        if identity.digest != crate::integrity::digest(&bytes) {
+            return Err(invalid());
+        }
+        *cache = Some(identity);
     }
     Ok(bin)
 }

@@ -1,23 +1,13 @@
-import { createHash, randomUUID } from 'node:crypto'
-import { spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { vault } from './platform/index.mjs'
 import {
-  closeSync,
-  constants,
-  existsSync,
-  fstatSync,
-  fsyncSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  readdirSync,
-  realpathSync,
-  renameSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs'
-import { isAbsolute, join, resolve } from 'node:path'
-import { Runtime, loginError, apiReasoning } from './runtime.mjs'
+  loginError,
+  apiReasoning,
+  fetchAccountModels,
+  candidates,
+  cacheChatModels,
+  chatCatalog,
+} from './codex/index.mjs'
 import {
   PublicError,
   isCustom,
@@ -28,13 +18,11 @@ import {
   validEndpoint,
   validateKey,
 } from './providers.mjs'
-import { candidates, cacheChatModels, chatCatalog } from './catalog.mjs'
 
 const api = {
   openai: 'https://api.openai.com/v1/models',
   deepseek: 'https://api.deepseek.com/models',
 }
-const ps = '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'
 const storageProblem = '无法读写本机连接，请检查 SPS 目录、文件权限和所有者。'
 const stale = '连接已变更，本次操作已取消，请刷新后重试。'
 const timeout = '获取模型列表超时，请检查网络后重试。'
@@ -60,154 +48,35 @@ function serviceName(value) {
   return name
 }
 
-// Never inherit a Codex home or follow links out of SPS's private Linux directory.
-function privateDir(create = false) {
-  const home = process.env.HOME
-  if (!home || !isAbsolute(home) || realpathSync(home) !== resolve(home))
-    throw error(storageProblem)
-  let dir = home
-  for (const name of ['.specelys', 'connections']) {
-    dir = join(dir, name)
-    if (create) mkdirSync(dir, { recursive: true, mode: 0o700 })
-    const st = lstatSync(dir, { throwIfNoEntry: false })
-    if (!st) return
-    if (!st.isDirectory() || st.uid !== process.getuid() || st.mode & 0o077)
-      throw error(storageProblem)
-  }
-  return dir
-}
-
-// An account switch or auth file replacement invalidates both cache and conversation.
-// No tokens or account details are read from the ChatGPT login file.
-function loginId() {
-  privateDir()
-  const dir = join(process.env.HOME, '.specelys', 'chatgpt')
-  const parent = lstatSync(dir, { throwIfNoEntry: false })
-  if (!parent) return
-  if (!parent.isDirectory() || parent.uid !== process.getuid() || parent.mode & 0o077)
-    throw error(storageProblem)
-  const st = lstatSync(join(dir, 'auth.json'), { bigint: true, throwIfNoEntry: false })
-  if (!st?.isFile() || !st.size || st.uid !== BigInt(process.getuid())) return
-  return createHash('sha256')
-    .update([st.dev, st.ino, st.ctimeNs, st.mtimeNs].join(':'))
-    .digest('hex')
-}
-
+const { loginId } = vault
 function read(provider) {
-  const dir = privateDir()
-  if (!dir) return
-  let fd
-  try {
-    fd = openSync(
-      join(dir, provider + '.json'),
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-    )
-    const st = fstatSync(fd)
-    if (
-      !st.isFile() ||
-      st.uid !== process.getuid() ||
-      st.mode & 0o077 ||
-      st.nlink > 1 ||
-      st.size > 512 * 1024
-    )
-      throw error(storageProblem)
-    const record = JSON.parse(readFileSync(fd, 'utf8'))
-    if (
-      record.provider !== provider ||
-      typeof record.id !== 'string' ||
-      !record.id ||
-      !Array.isArray(record.models)
-    )
-      throw error(storageProblem)
-    if (
-      provider !== 'codex' &&
-      (!['dpapi', 'file'].includes(record.storage) ||
-        typeof record.secret !== 'string' ||
-        !record.secret)
-    )
-      throw error(storageProblem)
-    if (
-      isCustom(provider) &&
-      (validEndpoint(record.baseUrl) !== record.baseUrl || serviceName(record.name) !== record.name)
-    )
-      throw error(storageProblem)
-    return record
-  } catch (e) {
-    if (e.code !== 'ENOENT') throw e
-  } finally {
-    if (fd !== undefined) closeSync(fd)
-  }
+  const record = vault.readSecret(provider)
+  if (record === undefined) return
+  if (
+    record.provider !== provider ||
+    typeof record.id !== 'string' ||
+    !record.id ||
+    !Array.isArray(record.models)
+  )
+    throw error(storageProblem)
+  if (
+    provider !== 'codex' &&
+    (!vault.supported(record) || typeof record.secret !== 'string' || !record.secret)
+  )
+    throw error(storageProblem)
+  if (
+    isCustom(provider) &&
+    (validEndpoint(record.baseUrl) !== record.baseUrl || serviceName(record.name) !== record.name)
+  )
+    throw error(storageProblem)
+  return record
 }
-
-// The inherited directory descriptor keeps the advisory lock until close. Only the
-// short compare-and-rename transaction is serialized, never the network request.
 function commit(provider, previous, next) {
-  const dir = privateDir(true)
-  const lock = openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
-  try {
-    const result = spawnSync('/usr/bin/flock', ['-w', '3', '3'], {
-      stdio: ['ignore', 'ignore', 'ignore', lock],
-      timeout: 4000,
-    })
-    if (result.status !== 0) throw error('等待本机连接写入超时，请重试。')
+  vault.update(provider, previous, next, () => {
     if (read(provider)?.id !== previous || (provider === 'codex' && loginId() !== next?.id))
       throw error(stale)
-    const dest = join(dir, provider + '.json')
-    if (!next) {
-      if (previous) unlinkSync(dest)
-    } else {
-      const temp = join(dir, randomUUID() + '.tmp')
-      const fd = openSync(temp, 'wx', 0o600)
-      try {
-        try {
-          writeFileSync(fd, JSON.stringify(next))
-          fsyncSync(fd)
-        } finally {
-          closeSync(fd)
-        }
-        renameSync(temp, dest)
-      } catch (e) {
-        unlinkSync(temp)
-        throw e
-      }
-    }
-    fsyncSync(lock)
-  } finally {
-    closeSync(lock)
-  }
+  })
 }
-
-function dpapi(provider, operation, value) {
-  // Only fixed operations and validated provider labels enter PowerShell source.
-  const script = [
-    '$ErrorActionPreference="Stop"',
-    'Add-Type -AssemblyName System.Security',
-    '$inputBytes=[Convert]::FromBase64String([Console]::In.ReadToEnd())',
-    '$entropy=[Text.Encoding]::UTF8.GetBytes("specelys/v1/' + provider + '")',
-    '$result=[Security.Cryptography.ProtectedData]::' +
-      operation +
-      '($inputBytes,$entropy,[Security.Cryptography.DataProtectionScope]::CurrentUser)',
-    '[Console]::Write([Convert]::ToBase64String($result))',
-  ].join(';')
-  const out = spawnSync(
-    ps,
-    ['-NoProfile', '-NonInteractive', '-NoLogo', '-WindowStyle', 'Hidden', '-Command', script],
-    {
-      input: value,
-      encoding: 'utf8',
-      windowsHide: true,
-      timeout: 6000,
-      maxBuffer: 32768,
-      env: { PATH: '/usr/bin:/bin', WSL_INTEROP: process.env.WSL_INTEROP },
-      stdio: ['pipe', 'pipe', 'ignore'],
-    },
-  )
-  if (out.error?.code === 'ETIMEDOUT') throw error('Windows 用户密钥保护超时，请检查 WSL 互操作。')
-  if (out.status !== 0 || !/^[a-zA-Z0-9+/]+={0,2}$/.test(out.stdout || ''))
-    throw error('无法使用 Windows 当前用户的 DPAPI，请检查 WSL 互操作和登录账户。')
-  return out.stdout
-}
-
 // Bind a custom credential to its immutable endpoint inside the protected
 // payload, so editing a record's public URL cannot redirect the saved key.
 function binding(provider, baseUrl) {
@@ -219,10 +88,7 @@ function binding(provider, baseUrl) {
 }
 
 function decode(record) {
-  const data =
-    record.storage === 'dpapi'
-      ? Buffer.from(dpapi(record.provider, 'Unprotect', record.secret), 'base64').toString('utf8')
-      : record.secret
+  const data = vault.openSecret(record)
   const prefix = binding(record.provider, record.baseUrl)
   if (!data.startsWith(prefix)) throw error('服务地址与保存的凭据不匹配，请重新添加服务。')
   return validateKey(data.slice(prefix.length))
@@ -270,7 +136,7 @@ function apiCatalog(provider, record) {
   )
 }
 
-// Use the very same capabilities as the picker. No DPAPI, Runtime or I/O
+// Use the very same capabilities as the picker. No key decryption, Runtime or I/O
 // outside the local SPS directory is needed to check an effort selection.
 export function modelCapabilities(provider, id = '') {
   try {
@@ -352,40 +218,11 @@ async function apiModels(provider, key, baseUrl) {
   }
 }
 
+// A loopback fixture must never refresh a logged-in provider, even if
+// a cached subscription appears in the isolated test home.
 async function chatModels() {
   if (process.env.SPS_TEST_RESPONSES_URL !== undefined) throw error(offline)
-  const runtime = new Runtime({ provider: 'codex' })
-  let timer
-  try {
-    const fetchList = async () => {
-      await runtime.start()
-      const account = await runtime.rpc('account/read', { refreshToken: false })
-      if (account?.account?.type !== 'chatgpt') throw error(loginError)
-      const rows = []
-      let cursor
-      const seen = new Set()
-      do {
-        if (seen.has(cursor) || seen.size >= 20) throw error('ChatGPT 模型目录分页异常，请重试。')
-        seen.add(cursor)
-        const page = await runtime.rpc('model/list', { includeHidden: false, limit: 100, cursor })
-        if (!Array.isArray(page?.data)) throw error('ChatGPT 模型目录不可用。')
-        rows.push(...page.data)
-        cursor = page.nextCursor
-      } while (cursor && rows.length < 500)
-      const models = candidates('codex', rows)
-      if (!models.length) throw error('ChatGPT 模型目录为空，请稍后重试。')
-      return models
-    }
-    return await Promise.race([
-      fetchList(),
-      new Promise((_, reject) => {
-        timer = setTimeout(() => reject(error(timeout)), 15000)
-      }),
-    ])
-  } finally {
-    clearTimeout(timer)
-    runtime.stop()
-  }
+  return fetchAccountModels()
 }
 
 function list(failure) {
@@ -393,18 +230,11 @@ function list(failure) {
   const chat = subscription()
   if (chat) connections.push(chat)
   let plaintext = false
-  const dir = privateDir()
-  const custom = dir
-    ? readdirSync(dir)
-        .filter((f) => f.endsWith('.json'))
-        .map((f) => f.slice(0, -5))
-        .filter(isCustom)
-        .sort()
-    : []
+  const custom = vault.connectionNames().filter(isCustom).sort()
   for (const provider of [...Object.keys(api), ...Object.keys(metered), ...custom]) {
     const row = read(provider)
     if (!row) continue
-    plaintext ||= row.storage === 'file'
+    plaintext ||= vault.plaintext(row)
     const service = isCustom(provider) ? { name: row.name, baseUrl: row.baseUrl } : {}
     connections.push({ provider, ...service, models: apiCatalog(provider, row) })
   }
@@ -412,13 +242,7 @@ function list(failure) {
     const target = connections.find((c) => c.provider === failure.provider)
     if (target) target.error = failure.message
   }
-  const storage = existsSync(ps)
-    ? 'API 密钥使用 Windows 当前用户的 DPAPI 加密保存在本机。'
-    : '本机无法使用 Windows DPAPI，保存时密钥会以明文写入私有目录（目录 0700，文件 0600）。'
-  return {
-    connections,
-    storage: plaintext && existsSync(ps) ? storage + '已有明文密钥请重新保存以加密。' : storage,
-  }
+  return { connections, storage: vault.notice(plaintext) }
 }
 
 export async function connections(req) {
@@ -464,15 +288,10 @@ export async function connections(req) {
         if (service.name.includes(key) || service.baseUrl.includes(key))
           throw error('请勿在服务名称或地址中填写密钥。')
       }
-      const storage = existsSync(ps) ? 'dpapi' : 'file'
-      if (storage === 'file' && previous?.storage === 'dpapi')
-        throw error('请先恢复 Windows DPAPI 加密服务。')
+      const storage = vault.storageMode(previous)
       const models = await apiModels(provider, key, service.baseUrl)
       const data = binding(provider, service.baseUrl) + key
-      const secret =
-        storage === 'dpapi'
-          ? dpapi(provider, 'Protect', Buffer.from(data).toString('base64'))
-          : data
+      const secret = vault.seal(provider, storage, data)
       commit(provider, previous?.id, {
         provider,
         id: randomUUID(),

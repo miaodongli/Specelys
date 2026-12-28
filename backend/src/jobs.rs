@@ -1,9 +1,11 @@
 //! A worker sees only copies of explicitly submitted inputs. The project is
 //! never mounted. File delivery is a separate user/agent-requested operation.
 use crate::{
-    ApiError,
-    isolation::{Workspace, open_output},
-    local,
+    ApiError, local,
+    platform::{
+        files,
+        worker::{Workspace, open_output},
+    },
     plugins::{self, INVALID, IO, Result},
 };
 use axum::{Json, extract::Multipart, http::StatusCode};
@@ -178,14 +180,7 @@ async fn persist(form: &mut Multipart) -> Result<Json<Value>> {
     }
     let area = Workspace::create().map_err(|_| IO)?;
     let tmp = area.path().join("result");
-    let mut output = fs::OpenOptions::new();
-    use std::os::unix::fs::OpenOptionsExt;
-    let writer = output
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&tmp)
-        .map_err(|_| IO)?;
+    let writer = files::create_private(&tmp, false).map_err(|_| IO)?;
     part(form, writer).await?;
     if form.next_field().await.map_err(|_| INVALID)?.is_some() {
         return Err(INVALID);

@@ -37,11 +37,11 @@ export class Account {
     try {
       await r.start()
       if (action === 'logout') {
-        await r.rpc('account/logout', {})
+        await r.rpc('account/logout', null)
         this.close()
         return { loggedIn: false }
       }
-      // The native browser flow uses WSL localhost forwarding. Device code needs no callback port.
+      // A device code also works when no localhost callback is reachable.
       let result
       try {
         result = await r.rpc('account/login/start', { type: 'chatgpt' })
@@ -49,7 +49,10 @@ export class Account {
         result = await r.rpc('account/login/start', { type: 'chatgptDeviceCode' })
       }
       const url = new URL(result.authUrl || result.verificationUrl)
-      if (!result.loginId || !['https://auth.openai.com', 'https://chatgpt.com'].includes(url.origin))
+      if (
+        !result.loginId ||
+        !['https://auth.openai.com', 'https://chatgpt.com'].includes(url.origin)
+      )
         throw Error()
       this.pending = result.loginId
       return { loggedIn: false, pending: true, authUrl: url.href, userCode: result.userCode }

@@ -1,32 +1,11 @@
 // The original project fd belongs ONLY to the local handoff. Do not mount it
 // and try to retrofit per-file masks: new files, aliases and rename races would
 // be visible to every Core tool. Shell and all of its children get a different tree.
-import {
-  constants,
-  openSync,
-  closeSync,
-  readFileSync,
-  mkdirSync,
-  lstatSync,
-  fstatSync,
-  realpathSync,
-  readdirSync,
-  unlinkSync,
-  mkdtempSync,
-  rmSync,
-} from 'node:fs'
-import { join } from 'node:path'
-import { tmpdir } from 'node:os'
+import { files } from './platform/index.mjs'
 import { createHash } from 'node:crypto'
+import { Workspace, fileVersion, openInput, writeOutput } from './artifacts.mjs'
 import {
-  Workspace,
-  descend,
-  pinnedDirectory,
-  fileVersion,
-  openInput,
-  writeOutput,
-} from './artifacts.mjs'
-import {
+  environmentMarkers,
   fileKind,
   identify,
   metadataHeader,
@@ -40,8 +19,6 @@ import { PublicError } from './providers.mjs'
 
 const maxFile = 100_000_000
 const maxBytes = 512 * 1024 * 1024
-const dirFlags = constants.O_DIRECTORY | constants.O_RDONLY | constants.O_NOFOLLOW
-const at = (fd, name = '') => '/proc/self/fd/' + fd + '/' + name
 const hash = (b) => createHash('sha256').update(b).digest('hex')
 const conflict = () =>
   new PublicError('项目文件有外部修改，或目标属于本地保护范围。已保留原文件，请核对后再试。')
@@ -52,85 +29,28 @@ const hidden = (ws, path) =>
       path.toLowerCase().startsWith(m.local.toLowerCase() + '/'),
   )
 
-function parents(ws, file) {
-  const parts = file.split('/').slice(0, -1)
-  let parent = ws.fd
-  const dir = []
-  try {
-    for (const name of parts) {
-      dir.push(name)
-      pinnedDirectory(ws, parent, dir.slice(0, -1))
-      try {
-        mkdirSync(at(parent, name), { mode: 0o700 })
-      } catch (e) {
-        if (e.code !== 'EEXIST') throw e
-      }
-      const next = openSync(at(parent, name), dirFlags)
-      if (parent !== ws.fd) closeSync(parent)
-      parent = next
-    }
-    pinnedDirectory(ws, parent, dir)
-  } finally {
-    if (parent !== ws.fd) closeSync(parent)
-  }
+function walk(ws, visit, index) {
+  return files.walk(
+    ws,
+    {
+      skip: (name, path) => privateName(name) || hidden(ws, path),
+      skipDirectory: privateDirectory,
+      markers: environmentMarkers,
+      index,
+      tooLarge: () => new PublicError('项目过大，无法完整建立隔离工作区。请选取本次使用的子目录。'),
+    },
+    visit,
+  )
 }
-
-function walk(ws, visit) {
-  let count = 0
-  const seen = new Set()
-  function list(fd, parts) {
-    pinnedDirectory(ws, fd, parts)
-    const st = fstatSync(fd, { bigint: true })
-    const key = String(st.dev) + ':' + st.ino
-    if (seen.has(key)) return
-    seen.add(key)
-    for (const name of readdirSync(at(fd))) {
-      const path = [...parts, name].join('/')
-      if (privateName(name) || hidden(ws, path)) continue
-      if (++count > 100000 || parts.length > 80)
-        throw new PublicError('项目过大，无法完整建立隔离工作区。请选取本次使用的子目录。')
-      const item = lstatSync(at(fd, name), { bigint: true, throwIfNoEntry: false })
-      if (!item || item.dev !== st.dev) continue
-      if (item.isDirectory()) {
-        if (privateDirectory(name)) continue
-        let next
-        try {
-          next = openSync(at(fd, name), dirFlags)
-          list(next, [...parts, name])
-        } catch (e) {
-          if (!['EACCES', 'EPERM', 'ENOENT', 'ENOTDIR', 'ELOOP'].includes(e.code)) throw e
-        } finally {
-          if (next !== undefined) closeSync(next)
-        }
-      } else if (item.isFile() && item.nlink === 1n) visit(path, item)
-    }
-  }
-  list(ws.fd, [])
+function bytesOf(ws, path, st) {
+  return files.bytesOf(ws, path, st, openInput(ws.fd, path, ws.masks), maxFile, conflict)
 }
-
-function bytesOf(ws, path, expected) {
-  const { fd, current } = openInput(ws.fd, path, ws.masks)
-  try {
-    if (fileVersion(current) !== fileVersion(expected) || current.size > BigInt(maxFile))
-      throw conflict()
-    const bytes = readFileSync(fd)
-    if (
-      fileVersion(fstatSync(fd, { bigint: true })) !== fileVersion(current) ||
-      realpathSync('/proc/self/fd/' + fd) !== join(ws.path, path)
-    )
-      throw conflict()
-    return bytes
-  } finally {
-    closeSync(fd)
-  }
-}
-
 function versionOf(ws, path) {
   const { fd, current } = openInput(ws.fd, path, ws.masks)
   try {
     return fileVersion(current)
   } finally {
-    closeSync(fd)
+    files.release(fd)
   }
 }
 
@@ -139,16 +59,18 @@ export class ProjectView {
     this.project = project
     this.check = check
     this.entries = new Map()
+    this.directories = new Map()
     this.protected = new Map()
     this.questions = new Map()
     this.confirmed = new Map()
-    this.localDir = sessionDir ? undefined : mkdtempSync(join(tmpdir(), 'sps-work-'))
-    this.shell = new Workspace(sessionDir ?? this.localDir)
-    if (
-      this.shell.path === project.path ||
-      this.shell.path.startsWith(project.path + '/') ||
-      project.path.startsWith(this.shell.path + '/')
-    ) {
+    this.localDir = sessionDir ? undefined : files.temporary()
+    try {
+      this.shell = new Workspace(sessionDir ?? this.localDir.path)
+    } catch (error) {
+      this.localDir?.close()
+      throw error
+    }
+    if (files.overlaps(this.shell.path, project.path)) {
       this.close()
       throw conflict()
     }
@@ -161,86 +83,94 @@ export class ProjectView {
   projectFiles(isLocal, protect = () => {}) {
     this.check()
     const pending = new Set(this.entries.keys())
-    this.protected.clear()
+    const denied = new Map()
     let size = 0
-    walk(this.project, (path, st) => {
-      const version = fileVersion(st)
-      const kind = fileKind(path)
-      if (kind === 'data' || st.size > BigInt(maxFile) || isLocal(st)) {
-        if (kind === 'data' && (needsType(path) || identify(path).tier !== 3)) protect(st)
-        this.protected.set(path, st)
-        return
-      }
-      size += Number(st.size)
-      if (size > maxBytes)
-        throw new PublicError('普通文件超过工作副本容量，请选择本次需要的子目录。')
-      const old = this.entries.get(path)
-      if (old?.original === version) {
-        // Refresh missing or replaced copies without ever following a link.
-        try {
-          if (versionOf(this.shell, path) === old.copy) {
-            pending.delete(path)
-            return
+    let read = 0
+    let reused = 0
+    const result = walk(
+      this.project,
+      (path, st) => {
+        const version = fileVersion(st)
+        const previous = this.protected.get(path)
+        // A cached denial can never grant access. A changed identity or
+        // revision must be classified again, even at the same relative path.
+        if (previous && fileVersion(previous) === version) {
+          denied.set(path, st)
+          reused++
+          return
+        }
+        const kind = fileKind(path)
+        if (kind === 'data' || st.size > BigInt(maxFile) || isLocal(st)) {
+          if (kind === 'data' && (needsType(path) || identify(path).tier !== 3)) protect(st)
+          denied.set(path, st)
+          return
+        }
+        size += Number(st.size)
+        if (size > maxBytes)
+          throw new PublicError('普通文件超过工作副本容量，请选择本次需要的子目录。')
+        const old = this.entries.get(path)
+        if (old?.original === version) {
+          // Refresh missing or replaced copies without ever following a link.
+          try {
+            if (versionOf(this.shell, path) === old.copy) {
+              reused++
+              pending.delete(path)
+              return
+            }
+          } catch (e) {
+            if (e.code !== 'ENOENT') throw e
           }
+        }
+        let bytes
+        try {
+          bytes = bytesOf(this.project, path, st)
+          read++
+        } catch (e) {
+          if (['EACCES', 'ENOENT', 'EPERM'].includes(e.code)) return
+          throw e
+        }
+        if (!ordinaryContent(path, bytes, kind)) {
+          protect(st)
+          denied.set(path, st)
+          return
+        }
+        files.parents(this.shell, path)
+        let copyVersion
+        try {
+          copyVersion = versionOf(this.shell, path)
         } catch (e) {
           if (e.code !== 'ENOENT') throw e
         }
-      }
-      let bytes
-      try {
-        bytes = bytesOf(this.project, path, st)
-      } catch (e) {
-        if (['EACCES', 'ENOENT', 'EPERM'].includes(e.code)) return
-        throw e
-      }
-      if (!ordinaryContent(path, bytes, kind)) {
-        protect(st)
-        this.protected.set(path, st)
-        return
-      }
-      parents(this.shell, path)
-      let copyVersion
-      try {
-        copyVersion = versionOf(this.shell, path)
-      } catch (e) {
-        if (e.code !== 'ENOENT') throw e
-      }
-      const mode = Number(st.mode & 0o777n)
-      const result = writeOutput(
-        this.shell,
-        path,
-        bytes,
-        copyVersion,
-        // The staging tree is isolated. Revalidate the project once after
-        // the complete snapshot and on every commit to the real project.
-        () => {},
-        (mode & 0o100) | 0o600,
-      )
-      if (!result.saved) throw conflict()
-      this.entries.set(path, {
-        original: version,
-        copy: versionOf(this.shell, path),
-        digest: hash(bytes),
-        mode,
-      })
-      pending.delete(path)
-    })
+        const mode = files.accessMode(st)
+        const result = writeOutput(
+          this.shell,
+          path,
+          bytes,
+          copyVersion,
+          // The staging tree is isolated. Revalidate the project once after
+          // the complete snapshot and on every commit to the real project.
+          () => {},
+          files.privateMode(st),
+        )
+        if (!result.saved) throw conflict()
+        this.entries.set(path, {
+          original: version,
+          copy: versionOf(this.shell, path),
+          digest: hash(bytes),
+          mode,
+        })
+        pending.delete(path)
+      },
+      this.directories,
+    )
     for (const p of pending) {
-      let parent
-      try {
-        const parts = p.split('/'),
-          name = parts.pop()
-        parent = descend(this.shell.fd, parts)
-        pinnedDirectory(this.shell, parent, parts)
-        unlinkSync(at(parent, name))
-      } catch (e) {
-        if (e.code !== 'ENOENT') throw e
-      } finally {
-        if (parent !== undefined && parent !== this.shell.fd) closeSync(parent)
-      }
+      files.removeCopy(this.shell, p)
       this.entries.delete(p)
     }
     this.check()
+    this.directories = result.index
+    this.protected = denied
+    return { read, reused, listed: result.listed, cachedDirectories: result.reused }
   }
 
   // Sync changed plain files only. Never infer deletion from a missing copy.
@@ -266,9 +196,9 @@ export class ProjectView {
         previous.copy = copy
         return
       }
-      if (previous && !(previous.mode & 0o222)) throw conflict()
-      const mode = previous?.mode ?? (Number(st.mode) & 0o100) | 0o600
-      parents(this.project, path)
+      if (previous && !files.mayWrite(previous.mode)) throw conflict()
+      const mode = previous?.mode ?? files.privateMode(st)
+      files.parents(this.project, path, environmentMarkers)
       const result = writeOutput(this.project, path, bytes, previous?.original, this.check, mode)
       if (!result.saved) throw conflict()
       this.entries.set(path, { original: versionOf(this.project, path), copy, digest, mode })
@@ -288,7 +218,7 @@ export class ProjectView {
         if (fileVersion(file.current) !== fileVersion(st)) throw conflict()
         hint = identify(path, metadataHeader(file.fd, path))
       } finally {
-        if (file) closeSync(file.fd)
+        if (file) files.release(file.fd)
       }
     }
     if (hint.ask && this.confirmed.get(path) === fileVersion(st))
@@ -370,11 +300,7 @@ export class ProjectView {
   }
   close() {
     this.shell.close()
-    if (this.localDir) {
-      const root = this.localDir
-      this.localDir = undefined
-      if (realpathSync(root) === root && root.startsWith(join(tmpdir(), 'sps-work-')))
-        rmSync(root, { recursive: true, force: true })
-    }
+    this.localDir?.close()
+    this.localDir = undefined
   }
 }

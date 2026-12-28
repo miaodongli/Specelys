@@ -1,5 +1,6 @@
 //! Local transport only. The packaged runtime owns the model and tool loop.
 //! Each browser conversation leases its bridge for one turn at a time.
+use crate::platform::BridgeProcess;
 use axum::{
     Json, Router,
     body::Body,
@@ -15,14 +16,12 @@ use std::{
     collections::{HashMap, HashSet},
     convert::Infallible,
     env, io,
-    os::unix::fs::PermissionsExt,
-    process::Stdio,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines},
-    process::{Child, ChildStdin, ChildStdout, Command},
+    process::{ChildStdin, ChildStdout},
     sync::{mpsc, oneshot},
     time::{sleep, timeout},
 };
@@ -33,10 +32,7 @@ const ONCE: &str = "@once";
 const MAX_SESSIONS: usize = 8;
 
 pub(crate) struct Bridge {
-    child: Child,
-    // Only unprojected conversations need a bridge-owned directory.
-    // A project workspace is never owned or deleted by this process.
-    temporary_work: Option<tempfile::TempDir>,
+    process: BridgeProcess,
     // A late acknowledgement must not match a steer in the next turn.
     steer_seq: u64,
     input: ChildStdin,
@@ -58,65 +54,26 @@ impl Bridge {
     }
 
     fn start(temporary: bool) -> io::Result<Self> {
-        let mut cmd = Command::new(env::var_os("SPS_NODE").ok_or(io::ErrorKind::NotFound)?);
-        cmd.arg(env::var_os("SPS_BRIDGE").ok_or(io::ErrorKind::NotFound)?)
-            .current_dir("/")
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin");
-        if let Some(home) = env::var_os("HOME") {
-            cmd.env("HOME", home);
-        }
-        // Only the local project guard uses this hint. Core receives a clean environment.
-        if let Some(profile) = env::var_os("USERPROFILE") {
-            cmd.env("USERPROFILE", profile);
-        }
-        if let Ok(cwd) = env::current_dir() {
-            cmd.env("SPS_START_DIRECTORY", cwd);
-        }
-        if let Ok(v) = env::var("WSL_INTEROP")
-            && let Some(id) = v
-                .strip_prefix("/run/WSL/")
-                .and_then(|s| s.strip_suffix("_interop"))
-            && id.parse::<u32>().is_ok()
+        let test = env::var_os("SPS_TEST_RESPONSES_URL");
+        if let Some(url) = &test
+            && !url.to_str().is_some_and(test_endpoint)
         {
-            cmd.env("WSL_INTEROP", v);
+            return Err(io::ErrorKind::InvalidInput.into());
         }
-        if let Some(test) = env::var_os("SPS_TEST_RESPONSES_URL") {
-            if !test.to_str().is_some_and(test_endpoint) {
-                return Err(io::ErrorKind::InvalidInput.into());
-            }
-            cmd.env("SPS_TEST_RESPONSES_URL", test);
-        }
-        let work = temporary
-            .then(|| {
-                tempfile::Builder::new()
-                    .prefix("sps-work-")
-                    .permissions(std::fs::Permissions::from_mode(0o700))
-                    .tempdir()
-            })
-            .transpose()?;
-        if let Some(dir) = &work {
-            cmd.env("SPS_SESSION_WORK", dir.path());
-        }
-        let mut bridge = Self::spawn(cmd)?;
-        bridge.temporary_work = work;
-        Ok(bridge)
+        Ok(Self::connect(BridgeProcess::start(
+            temporary,
+            test.as_deref(),
+        )?))
     }
 
-    fn spawn(mut cmd: Command) -> io::Result<Self> {
-        let mut child = cmd
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()?;
-        Ok(Self {
-            input: child.stdin.take().expect("piped stdin"),
-            output: BufReader::new(child.stdout.take().expect("piped stdout")).lines(),
-            child,
-            temporary_work: None,
+    fn connect(mut process: BridgeProcess) -> Self {
+        let (input, output) = process.pipes();
+        Self {
+            process,
+            input,
+            output: BufReader::new(output).lines(),
             steer_seq: 0,
-        })
+        }
     }
 
     pub(crate) async fn send(&mut self, msg: Value) -> io::Result<()> {
@@ -143,23 +100,19 @@ impl Bridge {
         // Closing stdin lets the bridge release its own resources before the
         // kill_on_drop fallback. Runtime shutdown drops the child directly.
         drop(self.input);
-        let mut child = self.child;
-        let work = self.temporary_work;
-        tokio::spawn(async move {
-            if timeout(Duration::from_secs(2), child.wait()).await.is_err() {
-                let _ = child.kill().await;
-            }
-            if let Some(dir) = work {
-                // Directory cleanup can involve many generated files.
-                let _ = tokio::task::spawn_blocking(move || drop(dir)).await;
-            }
-        });
+        self.process.retire();
     }
 }
 
 enum Control {
     Report(Receipt),
-    Steer(String, oneshot::Sender<bool>),
+    Steer(String, bool, oneshot::Sender<bool>),
+}
+
+#[derive(Clone, Copy)]
+enum Retired {
+    Research,
+    Provider,
 }
 
 enum Slot {
@@ -167,25 +120,28 @@ enum Slot {
     Busy {
         control: mpsc::Sender<Control>,
         calls: HashSet<String>,
-        // Removal sends cancellation by dropping the sender.
-        _stop: oneshot::Sender<()>,
+        // Dropping the sender cancels silently for an explicit close.
+        stop: oneshot::Sender<Retired>,
     },
 }
 
-struct Session {
+pub(crate) struct Session {
     chatgpt: bool,
+    conversation: String,
+    provider: String,
     slot: Slot,
 }
 
-type Pool = Arc<Mutex<HashMap<String, Session>>>;
+pub(crate) type Pool = Arc<Mutex<HashMap<String, Session>>>;
 
 struct Lease {
     pool: Pool,
     id: String,
     control: mpsc::Sender<Control>,
     incoming: mpsc::Receiver<Control>,
-    stopped: Option<oneshot::Receiver<()>>,
+    stopped: Option<oneshot::Receiver<Retired>>,
     bridge: Option<Box<Bridge>>,
+    preparing: bool,
 }
 
 fn valid_session(id: &str) -> bool {
@@ -216,18 +172,22 @@ impl Lease {
         let slot = Slot::Busy {
             control: control.clone(),
             calls: HashSet::new(),
-            _stop: stop,
+            stop,
         };
-        let old = sessions.insert(id.to_string(), Session { chatgpt, slot });
+        let old = sessions.insert(
+            id.to_string(),
+            Session {
+                chatgpt,
+                conversation: String::new(),
+                provider: String::new(),
+                slot,
+            },
+        );
         let bridge = match old {
             Some(Session {
                 slot: Slot::Idle(mut proc, _),
                 ..
-            }) => proc
-                .child
-                .try_wait()
-                .is_ok_and(|s| s.is_none())
-                .then_some(proc),
+            }) => proc.process.running().then_some(proc),
             _ => None,
         };
         Ok(Self {
@@ -237,7 +197,22 @@ impl Lease {
             incoming,
             stopped: Some(stopped),
             bridge,
+            preparing: false,
         })
+    }
+
+    fn bind(&self, payload: &Value) -> Result<(), StatusCode> {
+        let mut sessions = self.pool.lock().unwrap();
+        let entry = sessions.get_mut(&self.id).ok_or(StatusCode::CONFLICT)?;
+        if !matches!(&entry.slot,Slot::Busy {control,..} if control.same_channel(&self.control)) {
+            return Err(StatusCode::CONFLICT);
+        }
+        entry.conversation = payload["conversationId"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        entry.provider = payload["provider"].as_str().unwrap_or_default().to_owned();
+        Ok(())
     }
 
     fn process(&mut self, temporary: bool) -> io::Result<&mut Bridge> {
@@ -291,24 +266,56 @@ impl Lease {
 impl Drop for Lease {
     fn drop(&mut self) {
         self.finish(false);
-        if let Some(bridge) = self.bridge.take() {
+        if let Some(mut bridge) = self.bridge.take() {
+            // During synchronous projection the JS event loop can't service EOF.
+            // Stop before it can start a provider request on a canceled turn.
+            if self.preparing {
+                bridge.process.cancel_preparation();
+            }
             bridge.retire();
         }
     }
 }
 
-fn discard(pool: &Pool, discard_if: impl Fn(&str, &Session) -> bool) {
+fn discard(pool: &Pool, reason: Option<Retired>, discard_if: impl Fn(&str, &Session) -> bool) {
     for (_, session) in pool
         .lock()
         .unwrap()
         .extract_if(|id, entry| discard_if(id, entry))
     {
-        if let Slot::Idle(process, _) = session.slot {
-            process.retire();
+        match session.slot {
+            Slot::Idle(process, _) => process.retire(),
+            Slot::Busy { stop, .. } => {
+                if let Some(reason) = reason {
+                    let _ = stop.send(reason);
+                }
+            }
         }
     }
 }
 
+// Invalidate both idle Core processes and currently leased turns, including
+// other tabs. Session IDs come from the browser; authority is per conversation.
+pub(crate) fn retire_chats(pool: &Pool, ids: &Value, except: Option<&str>) {
+    let Some(array) = ids.as_array() else { return };
+    let chats: HashSet<_> = array
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|s| valid_session(s))
+        .collect();
+    if !chats.is_empty() {
+        discard(pool, Some(Retired::Research), |id, entry| {
+            Some(id) != except && chats.contains(entry.conversation.as_str())
+        });
+    }
+}
+pub(crate) fn retire_provider(pool: &Pool, provider: &str) {
+    if !provider.is_empty() {
+        discard(pool, Some(Retired::Provider), |_, entry| {
+            entry.provider == provider
+        });
+    }
+}
 pub fn routes() -> Router {
     let pool = Pool::default();
     let weak = Arc::downgrade(&pool);
@@ -318,6 +325,7 @@ pub fn routes() -> Router {
             if let Some(pool) = weak.upgrade() {
                 discard(
                     &pool,
+                    None,
                     |_, session| matches!(&session.slot, Slot::Idle(_, at) if at.elapsed() >= IDLE),
                 );
             }
@@ -330,6 +338,7 @@ pub fn routes() -> Router {
         .route("/api/agent/close", post(close))
         .route("/api/agent/account", post(account))
         .layer(DefaultBodyLimit::max(48 * 1024))
+        .merge(crate::local::routes())
         .with_state(pool)
 }
 
@@ -359,6 +368,8 @@ async fn report(State(pool): State<Pool>, Json(reply): Json<Receipt>) -> StatusC
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Steer {
+    #[serde(default)]
+    notice: bool,
     session: String,
     text: String,
 }
@@ -378,7 +389,7 @@ async fn steer(State(pool): State<Pool>, Json(request): Json<Steer>) -> StatusCo
             return StatusCode::CONFLICT;
         };
         if control
-            .try_send(Control::Steer(request.text, send))
+            .try_send(Control::Steer(request.text, request.notice, send))
             .is_err()
         {
             return StatusCode::CONFLICT;
@@ -401,7 +412,7 @@ async fn close(State(pool): State<Pool>, Json(request): Json<Close>) -> StatusCo
     if !valid_session(&request.session) {
         return StatusCode::BAD_REQUEST;
     }
-    discard(&pool, |id, _| id == request.session);
+    discard(&pool, None, |id, _| id == request.session);
     StatusCode::NO_CONTENT
 }
 
@@ -434,7 +445,7 @@ async fn account(
         return Err(StatusCode::BAD_GATEWAY);
     }
     if matches!(action, "login" | "logout") && response["error"].is_null() {
-        discard(&pool, |_, session| session.chatgpt);
+        discard(&pool, Some(Retired::Provider), |_, session| session.chatgpt);
     }
     lease.finish(true);
     let mut public = json!({"kind":"account", "loggedIn":response["loggedIn"]});
@@ -463,6 +474,7 @@ async fn turn(
         _ => return Err(StatusCode::BAD_REQUEST),
     };
     let lease = Lease::acquire(&pool, id, payload["provider"] == "codex")?;
+    lease.bind(&payload)?;
     let (tx, rx) = mpsc::channel::<String>(16);
     tokio::spawn(stream_turn(lease, tx, payload));
     let body = Body::from_stream(stream::unfold(rx, |mut rx| async move {
@@ -480,7 +492,14 @@ async fn stream_turn(mut lease: Lease, tx: mpsc::Sender<String>, payload: Value)
     let result = tokio::select! {
         biased;
         _ = tx.closed() => return,
-        _ = stopped => return,
+        reason = stopped => {
+            let text = match reason {
+                Ok(Retired::Research) => "研究记录或授权已更新，本轮已停止。",
+                Ok(Retired::Provider) => "模型连接或账号已更换，本轮已停止。",
+                Err(_) => return,
+            };
+            Ok(Ok(json!({"kind":"error","text":text})))
+        },
         result = timeout(Duration::from_secs(3600), run(&mut lease, &tx, payload)) => result,
     };
     let last = match result {
@@ -488,8 +507,11 @@ async fn stream_turn(mut lease: Lease, tx: mpsc::Sender<String>, payload: Value)
             lease.finish(event["kind"] == "answer");
             event
         }
+        Ok(Err(_)) | Err(_) if lease.preparing => {
+            json!({"kind":"error","text":"项目文件准备失败。请检查项目目录和可用空间。"})
+        }
         Ok(Err(_)) => {
-            json!({"kind":"error","text":"助手已断开。已完成的工作台操作保留，请核对后再试。"})
+            json!({"kind":"error","text":"本机 Agent 进程已断开，请重新发送。"})
         }
         Err(_) => json!({"kind":"error","text":"助手等待超时，工作台仍可手动操作。"}),
     };
@@ -502,14 +524,23 @@ async fn run(lease: &mut Lease, tx: &mpsc::Sender<String>, payload: Value) -> io
     // Rust reclaims it with the bridge even on cancellation or abnormal shutdown.
     lease.process(true)?.send(payload).await?;
     let mut acks: HashMap<String, oneshot::Sender<bool>> = HashMap::new();
+    // Time this outside the busy bridge. Short projections never flash a label.
+    let delay = sleep(Duration::ZERO);
+    tokio::pin!(delay);
+    let mut shown = false;
     loop {
         let proc = lease.bridge.as_deref_mut().unwrap();
         tokio::select! {
+            _ = &mut delay, if lease.preparing && !shown => {
+                shown = true;
+                tx.send("{\"kind\":\"workspace\",\"active\":true}\n".into()).await
+                    .map_err(|_| io::ErrorKind::BrokenPipe)?;
+            }
             Some(msg) = lease.incoming.recv() => match msg {
                 Control::Report(Receipt {id, result}) => {
                     proc.send(json!({"kind":"report", "id":id, "result":result})).await?;
                 }
-                Control::Steer(text,reply) => {
+                Control::Steer(text,notice,reply) => {
                     if !reply.is_closed() {
                         acks.retain(|_, pending| !pending.is_closed());
                         if acks.len() >= 16 {
@@ -518,7 +549,7 @@ async fn run(lease: &mut Lease, tx: &mpsc::Sender<String>, payload: Value) -> io
                         }
                         proc.steer_seq += 1;
                         let id = format!("steer-{}", proc.steer_seq);
-                        proc.send(json!({"kind":"steer","id":id,"text":text})).await?;
+                        proc.send(json!({"kind":"steer","id":id,"text":text,"notice":notice})).await?;
                         acks.insert(id,reply);
                     }
                 }
@@ -526,6 +557,21 @@ async fn run(lease: &mut Lease, tx: &mpsc::Sender<String>, payload: Value) -> io
             next = proc.read() => {
                 let event = next?;
                 match event["kind"].as_str() {
+                    Some("workspace") => {
+                        lease.preparing = event["active"].as_bool().ok_or(io::ErrorKind::InvalidData)?;
+                        if lease.preparing {
+                            delay.as_mut().reset(tokio::time::Instant::now() + Duration::from_millis(450));
+                        } else if shown {
+                            tx.send("{\"kind\":\"workspace\",\"active\":false}\n".into()).await
+                                .map_err(|_| io::ErrorKind::BrokenPipe)?;
+                            shown = false;
+                        }
+                        continue;
+                    }
+                    Some("retire") => {
+                        retire_chats(&lease.pool, &event["chats"],Some(&lease.id));
+                        continue;
+                    }
                     Some("steered") => {
                         if let Some(id) = event["id"].as_str()
                             && let Some(reply) = acks.remove(id) {
@@ -538,7 +584,7 @@ async fn run(lease: &mut Lease, tx: &mpsc::Sender<String>, payload: Value) -> io
                     // File chunks are one way, from this bridge to its local page.
                     // They are never tool results or messages back to the model.
                     Some("artifact") if event["data"].as_str().is_some_and(|data| data.len() <= 128 * 1024) => {}
-                    Some("delta"|"progress"|"shell"|"summary"|"summaryDelta"|"commentary") => {}
+                    Some("delta"|"progress"|"research"|"shell"|"summary"|"summaryDelta"|"commentary") => {}
                     _ => return Err(io::ErrorKind::InvalidData.into()),
                 }
                 tx.send(format!("{event}\n")).await.map_err(|_| io::ErrorKind::BrokenPipe)?;
@@ -557,7 +603,7 @@ mod tests {
     // This child never launches an agent or accesses the network or real credentials.
     // The turn counter and steering text exercise the bridge lifetime and routing.
     fn fixture(pool: &Pool, id: &str, chatgpt: bool) {
-        let mut cmd = Command::new("/usr/bin/python3");
+        let mut cmd = tokio::process::Command::new("python3");
         cmd.env_clear().args([
             "-I",
             "-u",
@@ -571,6 +617,14 @@ for line in sys.stdin:
     if kind == 'account':
         print(json.dumps(dict(kind='account',loggedIn=False,secret='not public')))
     if kind == 'turn':
+        if 'prepare' in event:
+            import time
+            print(json.dumps(dict(kind='workspace', active=True)))
+            if event['prepare']=='broken': sys.exit(1)
+            if event['prepare']=='slow': time.sleep(.75)
+            print(json.dumps(dict(kind='workspace', active=False)))
+            print(json.dumps(dict(kind='answer', text='done')))
+            continue
         turn += 1
         label = event['session']
         text = ''
@@ -586,7 +640,9 @@ for line in sys.stdin:
 "#,
         ]);
         let mut lease = Lease::acquire(pool, id, chatgpt).unwrap();
-        lease.bridge = Some(Box::new(Bridge::spawn(cmd).unwrap()));
+        lease.bridge = Some(Box::new(Bridge::connect(
+            BridgeProcess::spawn(cmd).unwrap(),
+        )));
         lease.finish(true);
     }
 
@@ -608,6 +664,36 @@ for line in sys.stdin:
                 .unwrap(),
         )
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn only_slow_preparation_shows_progress_and_a_broken_bridge_is_not_a_provider_error() {
+        let pool = Pool::default();
+        fixture(&pool, A, false);
+        for stage in ["fast", "slow", "broken"] {
+            let lease = Lease::acquire(&pool, A, false).unwrap();
+            let (tx, mut rx) = mpsc::channel(8);
+            tokio::spawn(stream_turn(
+                lease,
+                tx,
+                json!({"kind":"turn", "session": A, "prepare":stage}),
+            ));
+            if stage == "slow" {
+                for active in [true, false] {
+                    assert_eq!(
+                        event(&mut rx).await,
+                        json!({"kind":"workspace","active":active})
+                    );
+                }
+            }
+            let end = event(&mut rx).await;
+            if stage == "broken" {
+                assert_eq!(end["kind"], "error");
+                assert!(end["text"].as_str().unwrap().contains("项目文件准备失败"));
+            } else {
+                assert_eq!(end["kind"], "answer");
+            }
+        }
     }
 
     async fn receipt(pool: &Pool, id: &str) -> StatusCode {
@@ -655,6 +741,7 @@ for line in sys.stdin:
             steer(
                 State(pool.clone()),
                 Json(Steer {
+                    notice: false,
                     session: A.into(),
                     text: "continue".into()
                 })
@@ -673,6 +760,51 @@ for line in sys.stdin:
         assert_eq!(receipt(&pool, A).await, StatusCode::NO_CONTENT);
         assert_eq!(event(&mut again).await["kind"], "delta");
         assert_eq!(event(&mut again).await["text"], "2");
+    }
+
+    #[tokio::test]
+    async fn research_retirement_stops_only_the_consuming_conversation() {
+        let pool = Pool::default();
+        let a = Lease::acquire(&pool, A, false).unwrap();
+        let b = Lease::acquire(&pool, B, false).unwrap();
+        a.bind(&json!({"conversationId":B,"provider":"openai"}))
+            .unwrap();
+        b.bind(&json!({"conversationId":A,"provider":"deepseek"}))
+            .unwrap();
+        retire_chats(&pool, &json!([B]), None);
+        assert!(!pool.lock().unwrap().contains_key(A));
+        assert!(pool.lock().unwrap().contains_key(B));
+        retire_provider(&pool, "deepseek");
+        assert!(pool.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn retired_turn_reports_only_the_reason_and_does_not_restore_the_bridge() {
+        for research in [true, false] {
+            let pool = Pool::default();
+            fixture(&pool, A, false);
+            let lease = Lease::acquire(&pool, A, false).unwrap();
+            lease
+                .bind(&json!({"conversationId":B,"provider":"openai"}))
+                .unwrap();
+            let (tx, mut rx) = mpsc::channel(8);
+            tokio::spawn(stream_turn(lease, tx, json!({"kind":"turn","session":A})));
+            assert_eq!(event(&mut rx).await["kind"], "progress");
+            assert_eq!(event(&mut rx).await["kind"], "call");
+            let expected = if research {
+                retire_chats(&pool, &json!([B]), None);
+                "研究记录或授权已更新，本轮已停止。"
+            } else {
+                retire_provider(&pool, "openai");
+                "模型连接或账号已更换，本轮已停止。"
+            };
+            assert_eq!(
+                event(&mut rx).await,
+                json!({"kind":"error","text":expected})
+            );
+            assert!(pool.lock().unwrap().is_empty());
+            assert_eq!(receipt(&pool, A).await, StatusCode::CONFLICT);
+        }
     }
 
     #[tokio::test]

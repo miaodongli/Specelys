@@ -15,7 +15,6 @@ import {
   DotsThree,
   FolderSimple,
   Plus,
-  ShieldCheck,
   FolderOpen,
   PencilSimple,
   ArrowsOutSimple,
@@ -24,7 +23,6 @@ import {
   CircleNotch,
   ClockCounterClockwise,
   GearSix,
-  Info,
   Sidebar,
   Plugs,
   Question,
@@ -32,17 +30,17 @@ import {
   SquaresFour,
   Square,
   NotePencil,
+  Notebook,
   WarningCircle,
   X,
 } from '@phosphor-icons/react'
 import './lifecycle'
 import './style.css'
 import { usePlugins, type Plugin } from './plugins'
-import { Marketplace } from './Marketplace'
+import { PluginIcon } from './PluginIcon'
 import { Workbench, Frames, Decision } from './Workbench'
 import { Desk } from './desk'
-import { Dialog, Help, DataScope } from './Panels'
-import { ModelPanel } from './ModelPanel'
+import { Dialog, Help } from './Panels'
 import { loadAppearance, subscribeAppearance } from './appearance'
 import { ModelPicker } from './ModelPicker'
 import { Answer } from './Answer'
@@ -67,8 +65,11 @@ import {
 } from './Conversation'
 import './conversation.css'
 
+const ModelPanel = lazy(() => import('./ModelPanel'))
+const Marketplace = lazy(() => import('./Marketplace'))
+const Research = lazy(() => import('./Research'))
 const ProjectFiles = lazy(() => import('./ProjectFiles'))
-type Panel = 'scope' | 'model' | 'help' | 'project' | 'library' | null
+type Panel = 'model' | 'help' | 'project' | 'library' | 'research' | null
 type Action = 'dialog' | 'work' | 'hub' | 'market'
 function Icon({
   title,
@@ -200,7 +201,7 @@ function App() {
         (note === '用户已停止当前工程的计算，请不要重新提交已取消的操作。'
           ? '用户已停止当前计算，不要重试。'
           : '本机工程或参数已更新。请重新读取当前版本和参数，丢弃受影响的旧结论。')
-      void steer(run.session, update, ctrl.signal)
+      void steer(run.session, update, ctrl.signal, true)
         .then(() => {
           if (run.request === ctrl) {
             run.record('已同步人工修改')
@@ -362,7 +363,7 @@ function App() {
     return aborted
       ? '本次操作已停止。'
       : e instanceof TypeError
-        ? '无法连接本机服务，请检查 sps web 是否在运行。'
+        ? '界面处理回复时出错，请刷新后重试。'
         : e instanceof Error
           ? e.message
           : '请求失败，请重试。'
@@ -403,7 +404,7 @@ function App() {
   }, [conversationId, page, tab, side, !!messages.length])
   useLayoutEffect(() => {
     if (follow.current && tab === 'chat') bottom()
-  }, [messages, busy, page, tab, side, progress, partial])
+  }, [messages, busy, page, tab, side, progress, partial, task.preparing])
   useEffect(() => {
     if (
       !notebook.loading &&
@@ -506,12 +507,12 @@ function App() {
         record(note)
         await msg({ role: result.ok ? 'tool' : 'error', text: note })
       }
-      return result
+      return call.tool === 'plugin_call' ? { ...result, board: state() } : result
     }
     let success = false
     try {
       if (!continuation && notebook.different)
-        await msg({ role: 'boundary', text: '已切换模型，之前的消息只保留在本机。' }, settings)
+        await msg({ role: 'boundary', text: '已切换模型 · 新上下文' }, settings)
       if (!(await msg({ role: 'you', text: query }, settings))) {
         task.disconnect()
         type(query)
@@ -529,8 +530,16 @@ function App() {
         handle,
         (event) => {
           if (task.request !== ctrl || ctrl.signal.aborted) return
-          if (event.kind === 'delta') task.partial += event.text
-          else if (event.kind === 'shell') {
+          if (event.kind === 'workspace') task.preparing = event.active
+          else if (event.kind === 'delta') task.partial += event.text
+          else if (event.kind === 'research') {
+            task.record(event.text)
+            void msg({
+              role: 'tool',
+              text: event.text,
+              activity: event.warning ? 'research-warning' : 'research',
+            })
+          } else if (event.kind === 'shell') {
             void msg({ role: 'tool', text: shellTag + event.text })
             task.record(shellTag + event.text)
           } else if (event.kind === 'summary') {
@@ -654,7 +663,7 @@ function App() {
           tune={notebook.tune}
           refreshing={notebook.refreshing}
           disabled={locked || !!busy}
-          settings={model}
+          settings={anyBusy ? undefined : model}
         />
         {busy === 'agent' && !!text.trim() && (
           <button
@@ -741,9 +750,7 @@ function App() {
                   </div>
                 ),
               )}
-              {notebook.different && (
-                <div className="msg boundary">已切换模型，继续发送时不会转发旧消息。</div>
-              )}
+              {notebook.different && <div className="msg boundary">切换模型后将从新上下文开始</div>}
               {!!task.summary && <div className="live-summary">{task.summary}</div>}
               {!!partial && (
                 <div className="msg agent">
@@ -753,7 +760,7 @@ function App() {
               {busy === 'agent' && !partial && (
                 <div className="thinking" role="status">
                   <CircleNotch className="spin" />
-                  {progress}
+                  {task.preparing ? '正在准备项目文件' : progress}
                 </div>
               )}
             </>
@@ -802,6 +809,9 @@ function App() {
           </button>
         </div>
         <div className="grow" />
+        <Icon title="研究记录" disabled={locked} onClick={() => setPanel('research')}>
+          <Notebook />
+        </Icon>
         <Icon title="新对话" disabled={locked} onClick={reset}>
           <NotePencil />
         </Icon>
@@ -885,6 +895,15 @@ function App() {
             <div className="grow" />
             <button
               className="navItem"
+              title="帮助"
+              aria-label="帮助"
+              onClick={() => setPanel('help')}
+            >
+              <Question />
+              <span>帮助</span>
+            </button>
+            <button
+              className="navItem"
               title="设置"
               aria-label="设置"
               disabled={locked || anyBusy}
@@ -896,22 +915,24 @@ function App() {
           </nav>
         )}
         {page === 'market' ? (
-          <Marketplace
-            {...store}
-            onAction={async (id, action) => {
-              try {
-                return await desk.manage(id, () => store.onAction(id, action))
-              } catch (e) {
-                report(fail(e, false))
-                return false
+          <Suspense fallback={null}>
+            <Marketplace
+              {...store}
+              onAction={async (id, action) => {
+                try {
+                  return await desk.manage(id, () => store.onAction(id, action))
+                } catch (e) {
+                  report(fail(e, false))
+                  return false
+                }
+              }}
+              onOpen={startTool}
+              initialId={marketId}
+              onBack={() =>
+                navigate(previousPage.current === 'work' && !active ? 'hub' : previousPage.current)
               }
-            }}
-            onOpen={startTool}
-            initialId={marketId}
-            onBack={() =>
-              navigate(previousPage.current === 'work' && !active ? 'hub' : previousPage.current)
-            }
-          />
+            />
+          </Suspense>
         ) : page === 'hub' ? (
           <Workbench
             plugins={store.plugins}
@@ -952,22 +973,18 @@ function App() {
                 </>
               )}
               <div className="grow" />
-              <QuickMenu title="更多操作" icon={<DotsThree weight="bold" />}>
-                {currentChat && (
+              {currentChat && (
+                <QuickMenu title="更多操作" icon={<DotsThree weight="bold" />}>
                   <button disabled={locked} onClick={() => rename(currentChat)}>
                     <PencilSimple />
                     重命名对话
                   </button>
-                )}
-                <button onClick={() => setPanel('scope')}>
-                  <Info />
-                  数据与权限
-                </button>
-                <button onClick={() => setPanel('help')}>
-                  <Question />
-                  使用说明
-                </button>
-              </QuickMenu>
+                  <button onClick={() => setPanel('help')}>
+                    <Question />
+                    帮助
+                  </button>
+                </QuickMenu>
+              )}
               {active && (
                 <button
                   className="resume"
@@ -976,6 +993,7 @@ function App() {
                     expand(true)
                   }}
                 >
+                  <PluginIcon id={active.plugin.id} />
                   {active.plugin.name}
                   <ArrowRight />
                 </button>
@@ -1024,13 +1042,9 @@ function App() {
                     <FolderOpen />
                     <span>{activeProject?.name || '选择项目文件夹'}</span>
                   </button>
-                  <button
-                    title="数据与权限"
-                    aria-label="数据与权限"
-                    onClick={() => setPanel('scope')}
-                  >
-                    <ShieldCheck />
-                    数据与权限
+                  <button onClick={() => setPanel('research')} disabled={locked} title="研究记录">
+                    <Notebook />
+                    研究记录
                   </button>
                 </div>
               </div>
@@ -1116,16 +1130,50 @@ function App() {
             {navigation}
           </Dialog>
         )}
-        {panel === 'scope' && <DataScope close={() => setPanel(null)} folder={folder} />}
-        {panel === 'help' && <Help close={() => setPanel(null)} />}
+        {panel === 'research' && (
+          <Suspense fallback={null}>
+            <Research
+              chat={thread}
+              projects={notebook.projects}
+              chats={notebook.chats}
+              choice={settings}
+              state={state}
+              running={anyBusy}
+              close={() => setPanel(null)}
+              changed={(ids, nextProject) => {
+                for (const id of ids) {
+                  const activeTurn = tasks.current.get(id)
+                  if (!activeTurn) continue
+                  if (activeTurn.queued.length)
+                    activeTurn.draft = [activeTurn.draft, ...activeTurn.queued]
+                      .filter(Boolean)
+                      .join('\n')
+                  activeTurn.cancel()
+                  activeTurn.disconnect()
+                }
+                if (nextProject !== projectId) {
+                  previous.current.delete(projectId)
+                  notebook.move(nextProject)
+                  setPanel(null)
+                  navigate('dialog')
+                }
+                void notebook.refreshChats()
+                refresh()
+              }}
+            />
+          </Suspense>
+        )}
+        {panel === 'help' && <Help close={() => setPanel(null)} folder={folder} />}
         {panel === 'model' && (
-          <ModelPanel
-            services={services}
-            preferred={settings?.provider}
-            storage={notebook.storage}
-            close={() => setPanel(null)}
-            changed={notebook.changed}
-          />
+          <Suspense fallback={null}>
+            <ModelPanel
+              services={services}
+              preferred={settings?.provider}
+              storage={notebook.storage}
+              close={() => setPanel(null)}
+              changed={notebook.changed}
+            />
+          </Suspense>
         )}
       </div>
     </FileContext.Provider>

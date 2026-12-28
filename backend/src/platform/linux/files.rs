@@ -1,0 +1,134 @@
+//! Files used by the registry and disposable jobs. An existing symlink,
+//! special file or hard link cannot stand in for a package, lock or worker.
+use std::{
+    env,
+    ffi::CString,
+    fs::{self, File, OpenOptions},
+    io::{self, Read},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+    path::{Path, PathBuf},
+};
+
+pub(crate) fn state_path() -> Option<PathBuf> {
+    let home = PathBuf::from(env::var_os("HOME")?);
+    home.is_absolute().then(|| home.join(".specelys"))
+}
+pub(crate) fn state_dir(name: &str, create: bool) -> io::Result<PathBuf> {
+    let base = state_path().ok_or(io::ErrorKind::NotFound)?;
+    let dir = base.join(name);
+    for part in [&base, &dir] {
+        if create
+            && let Err(e) = private_dir(part)
+            && e.kind() != io::ErrorKind::AlreadyExists
+        {
+            return Err(e);
+        }
+        let m = part.symlink_metadata()?;
+        // SAFETY: geteuid has no preconditions.
+        if !m.is_dir() || m.uid() != unsafe { libc::geteuid() } || m.mode() & 0o022 != 0 {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+    }
+    Ok(dir)
+}
+pub(crate) fn private_dir(path: &Path) -> io::Result<()> {
+    fs::DirBuilder::new().mode(0o700).create(path)
+}
+pub(crate) fn create_private(path: &Path, executable: bool) -> io::Result<File> {
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(if executable { 0o700 } else { 0o600 })
+        .open(path)
+}
+pub(crate) fn lock_file(path: &Path) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    let m = file.metadata()?;
+    if !m.is_file() || m.nlink() != 1 {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(file)
+}
+pub(crate) fn executable(path: &Path) -> bool {
+    path.symlink_metadata()
+        .is_ok_and(|m| m.is_file() && m.nlink() == 1 && m.permissions().mode() & 0o100 != 0)
+}
+pub(crate) fn nonce() -> io::Result<[u8; 16]> {
+    let mut bytes = [0; 16];
+    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    Ok(bytes)
+}
+pub(crate) fn read_file(path: &Path, limit: u64) -> Option<Vec<u8>> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    let m = file.metadata().ok()?;
+    if !m.is_file() || m.nlink() != 1 || m.len() == 0 || m.len() > limit {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(m.len() as usize);
+    file.take(limit + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 == m.len()).then_some(bytes)
+}
+// Both directories are on the registry filesystem. Never leave an absent/unpacked
+// version at the active path, including if the service is interrupted.
+pub(crate) fn exchange(temp: &Path, dir: &Path, update: bool) -> io::Result<()> {
+    let a = CString::new(temp.as_os_str().as_encoded_bytes())
+        .map_err(|_| io::ErrorKind::InvalidInput)?;
+    let b = CString::new(dir.as_os_str().as_encoded_bytes())
+        .map_err(|_| io::ErrorKind::InvalidInput)?;
+    let mode = if update {
+        libc::RENAME_EXCHANGE
+    } else {
+        libc::RENAME_NOREPLACE
+    };
+    // SAFETY: the two nul-terminated paths stay alive throughout the syscall.
+    if unsafe { libc::renameat2(libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), mode) } != 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn no_replace_and_exchange_preserve_active_package() {
+        let temp = tempfile::tempdir().unwrap();
+        let old = temp.path().join("old");
+        let new = temp.path().join("new");
+        for (dir, name) in [(&old, b"one"), (&new, b"two")] {
+            private_dir(dir).unwrap();
+            fs::write(dir.join("test"), name).unwrap();
+        }
+        assert!(exchange(&new, &old, false).is_err());
+        assert_eq!(read_file(&old.join("test"), 10).unwrap(), b"one");
+        exchange(&new, &old, true).unwrap();
+        assert_eq!(read_file(&old.join("test"), 10).unwrap(), b"two");
+        assert_eq!(read_file(&new.join("test"), 10).unwrap(), b"one");
+    }
+    #[test]
+    fn links_cannot_supply_the_lock_or_executable() {
+        let dir = tempfile::tempdir().unwrap();
+        let regular = dir.path().join("worker");
+        let linked = dir.path().join("symlink");
+        let alias = dir.path().join("alias");
+        create_private(&regular, true).unwrap();
+        assert!(executable(&regular));
+        std::os::unix::fs::symlink(&regular, &linked).unwrap();
+        fs::hard_link(&regular, &alias).unwrap();
+        for entry in [&linked, &alias] {
+            assert!(!executable(entry));
+            assert!(lock_file(entry).is_err());
+        }
+    }
+}

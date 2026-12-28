@@ -1,3 +1,4 @@
+import { fromLocal } from './local.ts'
 import type { Service } from './session'
 export const providers = {
   codex: 'ChatGPT',
@@ -11,6 +12,7 @@ export type Message = {
   role: 'you' | 'agent' | 'tool' | 'summary' | 'error' | 'boundary'
   text: string
   service?: string
+  activity?: 'research' | 'research-warning'
   context?: string
 }
 // Only these model-advertised per-turn levels are selectable in this UI.
@@ -65,6 +67,7 @@ export type Preference = {
 type Dir = { name: string; path: string }
 type Place = Dir & { kind: 'drive' | 'root' | 'home' | 'start'; displayPath: string }
 type FolderList = {
+  labels: { prompt: string; drives: string; places: string }
   path: string
   displayPath: string
   parent: string
@@ -81,19 +84,22 @@ export async function request<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   const body = JSON.stringify(payload)
-  const response = await fetch(connect ? '/api/agent/connections' : '/api/library', {
-    method: 'POST',
-    mode: 'same-origin',
-    redirect: 'error',
-    credentials: 'omit',
-    headers: { 'Content-Type': 'application/json', 'X-SPS': 'workbench' },
-    body,
+  const response = await fromLocal(
+    fetch(connect ? '/api/agent/connections' : '/api/library', {
+      method: 'POST',
+      mode: 'same-origin',
+      redirect: 'error',
+      credentials: 'omit',
+      headers: { 'Content-Type': 'application/json', 'X-SPS': 'workbench' },
+      body,
+      signal,
+      keepalive: persist && new TextEncoder().encode(body).length < 48000,
+    }),
     signal,
-    keepalive: persist && new TextEncoder().encode(body).length < 48000,
-  })
+  )
   if (response.status === 413) throw Error('记录过长，请新建对话。已保存的历史仍可查看。')
   if (!response.ok) throw Error('无法访问 SPS 本机服务，请检查工作台是否仍在运行。')
-  const result = await response.json()
+  const result = await fromLocal(response.json(), signal)
   if (result?.error) throw Error(result.error)
   return result
 }

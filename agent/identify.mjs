@@ -1,7 +1,7 @@
 // Only the local bridge sees metadata. Never infer a modality from signal samples.
 // File kind and data access are separate: no identification outcome opens an original to Core.
 import { basename, extname } from 'node:path'
-import { readSync } from 'node:fs'
+import { files } from './platform/index.mjs'
 import table from './input-types.json' with { type: 'json' }
 
 const formats = table.formats.map(
@@ -40,7 +40,14 @@ const secret =
 export const privateName = (n) =>
   secret.test(n) || /[\x00-\x1f\x7f\\\u202a-\u202e\u2066-\u2069]/.test(n)
 export const privateDirectory = (n) =>
-  privateName(n) || /^(?:__pycache__|node_modules|target|SPS-工作区|sps-work-.+)$/i.test(n)
+  privateName(n) ||
+  /^(?:__pycache__|__pypackages__|venv|virtualenv|site-packages|dist-packages|node_modules|bower_components|target|SPS-工作区|sps-work-.+)$/i.test(
+    n,
+  )
+
+// Virtual environments can have any name. Match directory entries, never open
+// the marker, execute an activation script, or blanket-hide "lib" or "env".
+export const environmentMarkers = ['pyvenv.cfg', 'conda-meta']
 
 export function fileKind(path) {
   const name = basename(path),
@@ -74,6 +81,54 @@ export function fileKind(path) {
 // Check structure locally while preparing ordinary text, never report matches or values.
 // Table/array exports disguised as text/config are withheld. Do not use this to guess type.
 const value = String.raw`[-+−]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eEdD][-+]?\d+)?`
+// Consume a number and its separator once. In particular, never retry all
+// possible digit splits in earlier fields if the last field is a trailing comma.
+const numberAt = new RegExp(value, 'y')
+const gapAt = /[ ,;\t|]+/y
+function numericRow(line, code) {
+  let at = 0
+  while (line[at] === ' ' || line[at] === '\t') at++
+  let fields = 0
+  while (at < line.length) {
+    numberAt.lastIndex = at
+    if (!numberAt.test(line)) return false
+    fields++
+    at = numberAt.lastIndex
+    if (at === line.length) break
+    gapAt.lastIndex = at
+    if (!gapAt.test(line)) return false
+    // A trailing comma is common in source lists. In documents, exported
+    // tables with an empty last column are still data.
+    if (code && gapAt.lastIndex === line.length && /[,;|]/.test(line.slice(at))) return false
+    at = gapAt.lastIndex
+  }
+  return fields >= 2
+}
+
+function hasTable(text, code) {
+  // Treat literal escaped row boundaries as well as actual line breaks as
+  // separators. Slice one row at a time, including a last row without LF.
+  const eol = /[\r\n\u2028\u2029]|\\[rn]/g
+  const dataPrefix =
+    !code || /^(?:[^()\n]*\n){0,2}[ \t]*[-+−.\d][\d\s+.,−EeDd;:|_-]*(?:[\r\n]|$)/.test(text)
+  let start = 0,
+    escaped = false
+  while (start < text.length) {
+    const end = eol.exec(text)
+    const row = text.slice(start, end?.index ?? text.length)
+    const encoded = end?.[0].length === 2
+    if (
+      numericRow(row.includes('\\t') ? row.replaceAll('\\t', '\t') : row, code) &&
+      (dataPrefix || encoded || escaped)
+    )
+      return true
+    if (!end) break
+    escaped = encoded
+    start = eol.lastIndex
+  }
+  return false
+}
+
 const tabular = new RegExp(
   '(?:^|[\\t,;| ])' + value + '(?:[\\t,;| ]+)' + value + '(?=$|[\\t,;| ])',
   'm',
@@ -95,19 +150,12 @@ export function ordinaryContent(path, bytes, kind = fileKind(path)) {
   if (bytes.includes(0)) return false
   const text = bytes.toString('utf8')
   if (
-    /^\s*(?:##(?:TITLE|JCAMP|XYDATA)|VAMAS Surface Chemical|\[Data\]|BEGIN IONS|<\?xml[^>]*>\s*<(?:mzML|mzXML|xrdMeasurements))|(?:^|\n)\s*##(?:XUNITS|XYDATA|DATATABLE)\s*=/i.test(
+    /^\s*(?:##(?:TITLE|JCAMP|XYDATA)|VAMAS Surface Chemical|\[Data\]|BEGIN IONS|<\?xml[^>]*>\s*<(?:mzML|mzXML|xrdMeasurements))|(?:^|\n)[^\S\n]*##(?:XUNITS|XYDATA|DATATABLE)\s*=/i.test(
       text,
     )
   )
     return false
-  if (
-    /^[ \t]*[-+−]?(?:\d+\.?\d*|\.\d+)(?:[eEdD][+-]?\d+)?(?:[ ,;\t]+[-+−]?(?:\d+\.?\d*|\.\d+)(?:[eEdD][+-]?\d+)?)+[ \t]*\r?$/m.test(
-      text,
-    ) &&
-    (kind !== 'code' ||
-      /^(?:[^()\n]*\n){0,2}(?:[ \t]*[-+−.\d][\d\s+.,−EeDd;:-]*[\r\n]+){1}/.test(text))
-  )
-    return false
+  if (hasTable(text, kind === 'code')) return false
   if (kind === 'code') return true
   if (text.includes('\ufffd') || /-----BEGIN [^\n]{1,45}PRIVATE KEY-----/.test(text)) return false
   if (
@@ -116,13 +164,18 @@ export function ordinaryContent(path, bytes, kind = fileKind(path)) {
   )
     return false
   if (
-    /(?:^|\n)\s*(?:wavenumber|raman shift|binding energy|wavelength|time|frequency|波数|波长|结合能|频率|化学位移)\s*(?:\([^)]*\))?\s*[,;\t]/i.test(
+    /(?:^|\n)[^\S\n]*(?:wavenumber|raman shift|binding energy|wavelength|time|frequency|波数|波长|结合能|频率|化学位移)\s*(?:\([^)]*\))?\s*[,;\t]/i.test(
       text,
     )
   )
     return false
   if (['txt', 'text', 'log', ''].includes(ext)) {
-    if (/^\s*[-+−]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?\s*(?:[,;|\t]|$)/m.test(text)) return false
+    if (
+      /^[^\S\r\n\u2028\u2029]*[-+−]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?\s*(?:[,;|\t]|$)/m.test(
+        text,
+      )
+    )
+      return false
     if (tabular.test(text)) return false
   }
   return true
@@ -155,14 +208,14 @@ export function metadataHeader(fd, path) {
     firstX,
     lastX
   for (let i = 0; i < 4096; i++) {
-    if (!readSync(fd, b, 0, 1, i)) break
+    if (!files.readAt(fd, b, 0, 1, i)) break
     const c = b[0]
     if (c === 0) break
     if (i === 0 && c === 239) {
       if (
-        readSync(fd, b, 0, 1, 1) === 1 &&
+        files.readAt(fd, b, 0, 1, 1) === 1 &&
         b[0] === 187 &&
-        readSync(fd, b, 0, 1, 2) === 1 &&
+        files.readAt(fd, b, 0, 1, 2) === 1 &&
         b[0] === 191
       ) {
         i = 2

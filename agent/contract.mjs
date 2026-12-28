@@ -1,7 +1,8 @@
+import { ordinaryContent } from './identify.mjs'
 import { publicReceipt } from './release.mjs'
-import { PublicError } from './runtime.mjs'
+import { PublicError } from './providers.mjs'
 
-// Core always exposes the same two dispatchers. Discovery resolves the current
+// Two stable plugin dispatchers. Discovery resolves the current
 // installation on demand, including when a conversation predates the plugin.
 const obj = (properties, required = []) => ({
   type: 'object',
@@ -126,7 +127,7 @@ export function checkText(text) {
   if (typeof text !== 'string' || !text.trim() || text.length > 2400)
     throw new PublicError('请输入 1 到 2400 个字符的指令。')
   if (
-    /(?:data:[^,]+;base64|-----BEGIN |\bsk-[A-Za-z0-9_-]{12}|[A-Za-z]:[\\/]|\/(?:home|mnt|Users|private)\/)/i.test(
+    /(?:data:[^,]+;base64|-----BEGIN |\bsk-[A-Za-z0-9_-]{12}|(?:^|[^A-Za-z0-9])[A-Za-z]:[\\/]|file:\/\/|\\\\|\/(?:home|mnt|Users|private)\/)/i.test(
       text,
     )
   )
@@ -134,6 +135,10 @@ export function checkText(text) {
       '消息疑似包含本机路径、密钥或文件编码，未发送。请使用项目内的相对路径并移除密钥。',
     )
   if (
+    !ordinaryContent('message.md', Buffer.from(text), 'document') ||
+    /(?:[a-z0-9+/]{128,}={0,2}|(?:^|\s)(?:raw|points|readings|xydata|intensities|signal|data_points)\s*[:=]\s*[\[{]|(?:[-+−]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eEdD][+-]?\d+)?[\s,;|，、]+){5,}[-+−]?\d)/i.test(
+      text,
+    ) ||
     /^\s*##(?:XYDATA|JCAMP|DATATABLE)\s*=|^VAMAS Surface Chemical/i.test(text) ||
     (text.match(
       /^[ \t]*[-+]?\d+(?:\.\d+)?(?:[Ee][+-]?\d+)?[ \t,;|]+[-+]?\d+(?:\.\d+)?(?:[Ee][+-]?\d+)?(?:[ \t,;|]|$)/gm,

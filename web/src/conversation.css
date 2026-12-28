@@ -381,6 +381,7 @@
   }
   .shell:not(.work) .rail .brand img {
     width: 25px;
+    height: 25px;
   }
 }
 @media (prefers-reduced-motion: no-preference) {

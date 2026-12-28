@@ -1,25 +1,8 @@
 // Local handoff from the sandbox's pinned /work to the workbench. No host
 // paths or bytes are included in tool results sent back to Core.
-import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, read } from 'node:fs'
-import { isAbsolute, resolve, relative } from 'node:path'
-import { promisify } from 'node:util'
-import { createHash, randomUUID } from 'node:crypto'
-import {
-  copyFileSync,
-  linkSync,
-  renameSync,
-  unlinkSync,
-  realpathSync,
-  fsyncSync,
-  writeFileSync,
-  chmodSync,
-} from 'node:fs'
-
-const readBytes = promisify(read)
-const flags = constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW | constants.O_NOCTTY
-const directory = flags | constants.O_DIRECTORY
-const fdPath = (fd, entry) => '/proc/self/fd/' + fd + '/' + entry
-const stat = (fd) => fstatSync(fd, { bigint: true })
+import { files } from './platform/index.mjs'
+const { ArtifactError, snapshot, release, fileVersion } = files
+export { fileVersion }
 export const chunkSize = 96 * 1024
 
 const hints = {
@@ -34,8 +17,6 @@ const hints = {
   workspace_unavailable: '当前会话没有可交付文件的工作区。',
   read_failed: '生成文件无法读取，请检查文件是否完整可读。',
 }
-
-class ArtifactError extends Error {}
 
 export function failure(code, index) {
   if (!Object.hasOwn(hints, code)) code = 'read_failed'
@@ -59,23 +40,6 @@ function components(path) {
   return parts
 }
 
-// A single path component per open, relative to a pinned directory descriptor.
-// Never follow an intermediate symlink, including when the root is renamed.
-export function descend(root, parts) {
-  let parent = root
-  try {
-    for (const part of parts) {
-      const next = openSync(fdPath(parent, part), directory)
-      if (parent !== root) closeSync(parent)
-      parent = next
-    }
-    return parent
-  } catch (error) {
-    if (parent !== root) closeSync(parent)
-    throw error
-  }
-}
-
 function safeParts(path, masks) {
   const parts = components(path)
   const local = parts.join('/').toLowerCase()
@@ -87,53 +51,8 @@ function safeParts(path, masks) {
 }
 
 export function openInput(root, path, masks) {
-  const parts = safeParts(path, masks)
-  const name = parts.pop()
-  const parent = descend(root, parts)
-  try {
-    const file = fdPath(parent, name)
-    const entry = lstatSync(file, { bigint: true })
-    if (!entry.isFile() || entry.nlink !== 1n || entry.dev !== stat(root).dev)
-      throw new ArtifactError('unsafe_file')
-    const fd = openSync(file, flags)
-    try {
-      const current = stat(fd)
-      if (
-        !current.isFile() ||
-        current.nlink !== 1n ||
-        current.dev !== entry.dev ||
-        current.ino !== entry.ino
-      )
-        throw new ArtifactError('unsafe_file')
-      return { name, fd, current }
-    } catch (error) {
-      closeSync(fd)
-      throw error
-    }
-  } finally {
-    if (parent !== root) closeSync(parent)
-  }
+  return files.openFile(root, safeParts(path, masks))
 }
-
-async function snapshot({ fd, current, name }, signal) {
-  const bytes = Buffer.allocUnsafe(Number(current.size))
-  for (let offset = 0; offset < bytes.length;) {
-    signal.throwIfAborted()
-    const { bytesRead } = await readBytes(fd, bytes, offset, bytes.length - offset, offset)
-    if (!bytesRead) throw new ArtifactError('file_changed')
-    offset += bytesRead
-  }
-  const after = stat(fd)
-  if (
-    after.nlink !== 1n ||
-    after.size !== current.size ||
-    after.ctimeNs !== current.ctimeNs ||
-    after.mtimeNs !== current.mtimeNs
-  )
-    throw new ArtifactError('file_changed')
-  return { name, bytes }
-}
-
 // Browser actions accept canonical relative names only. Do not resolve schemes,
 // dotfiles or the agent's /work alias in the filesystem layer.
 export function browserParts(path, masks) {
@@ -154,70 +73,17 @@ export function browserParts(path, masks) {
   return parts
 }
 
-export function pinnedDirectory(workspace, fd, parts) {
-  if (
-    realpathSync('/proc/self/fd/' + fd) !== resolve(workspace.path, ...parts) ||
-    stat(fd).dev !== stat(workspace.fd).dev
-  )
-    throw new ArtifactError('unsafe_file')
-}
-
 function unchanged(workspace, path, before) {
   const file = openInput(workspace.fd, path, workspace.masks)
   try {
-    if (
-      fileVersion(file.current) !== fileVersion(before) ||
-      realpathSync('/proc/self/fd/' + file.fd) !== resolve(workspace.path, path)
-    )
-      throw new ArtifactError('file_changed')
+    files.verifyFile(workspace, path, file, before)
   } finally {
-    closeSync(file.fd)
+    release(file.fd)
   }
 }
-
-export class Workspace {
-  constructor(path) {
-    if (!isAbsolute(path) || path === '/' || resolve(path) !== path)
-      throw new Error('invalid workspace')
-    this.path = path
-    this.masks = []
-    const root = openSync('/', directory)
-    try {
-      this.fd = descend(root, path.slice(1).split('/'))
-    } finally {
-      closeSync(root)
-    }
-  }
-
-  // Use the same exclusions for the process namespace and local file handoff.
-  // Resolve relative to the checked root, never via a path supplied by a model.
+export class Workspace extends files.PinnedRoot {
   protect(directories) {
-    const paths = [...directories]
-    for (const name of ['.env', '.netrc', '.npmrc', '.pypirc', '.git-credentials']) {
-      const file = lstatSync(fdPath(this.fd, name), { throwIfNoEntry: false })
-      if (file?.isFile()) paths.push(resolve(this.path, name))
-    }
-    for (const path of new Set(paths)) {
-      const local = relative(this.path, path)
-      const parts = local.split('/')
-      if (!local || parts.includes('..') || isAbsolute(local))
-        throw new Error('invalid protected path')
-      const last = parts.pop()
-      const parent = descend(this.fd, parts)
-      try {
-        const info = lstatSync(fdPath(parent, last))
-        if (!info.isDirectory() && !info.isFile()) throw new Error('invalid protected path')
-        this.masks.push({ local, directory: info.isDirectory() })
-      } finally {
-        if (parent !== this.fd) closeSync(parent)
-      }
-    }
-  }
-
-  close() {
-    if (this.fd == null) return
-    closeSync(this.fd)
-    this.fd = undefined
+    super.protect(directories, ['.env', '.netrc', '.npmrc', '.pypirc', '.git-credentials'])
   }
 
   // One user-selected folder per request. Only stat metadata is returned.
@@ -231,62 +97,50 @@ export class Workspace {
     )
       throw new ArtifactError('invalid_files')
     const parts = browserParts(path, this.masks)
-    const fd = descend(this.fd, parts)
-    try {
-      pinnedDirectory(this, fd, parts)
-      const rootDev = stat(this.fd).dev
-      const entries = []
-      const term = query.trim().toLowerCase()
-      for (const name of readdirSync('/proc/self/fd/' + fd)) {
-        if (!name.toLowerCase().includes(term)) continue
-        try {
-          browserParts(path ? path + '/' + name : name, this.masks)
-          const item = lstatSync(fdPath(fd, name), { bigint: true })
-          if (item.dev !== rootDev) continue
-          if (item.isDirectory()) entries.push({ name, kind: 'directory' })
-          else if (item.isFile() && item.nlink === 1n)
-            entries.push({ name, kind: 'file', size: Number(item.size) })
-        } catch (e) {
-          if (!(e instanceof ArtifactError) && !['EACCES', 'EPERM', 'ENOENT'].includes(e.code))
-            throw e
-        }
+
+    const entries = []
+    const term = query.trim().toLowerCase()
+    files.metadata(this, parts, (name, entry) => {
+      if (!name.toLowerCase().includes(term)) return
+      try {
+        browserParts(path ? path + '/' + name : name, this.masks)
+        const item = entry()
+        if (item) entries.push(item)
+      } catch (e) {
+        if (!(e instanceof ArtifactError) && !['EACCES', 'EPERM', 'ENOENT'].includes(e.code))
+          throw e
       }
-      pinnedDirectory(this, fd, parts)
-      const sorter = new Intl.Collator('zh-CN', { numeric: true })
-      entries.sort((a, b) =>
-        a.kind === b.kind ? sorter.compare(a.name, b.name) : a.kind === 'directory' ? -1 : 1,
-      )
-      const limit = 100
-      const index = locate
-        ? entries.findIndex((entry) => entry.name === locate)
-        : Math.min(offset, Math.max(0, entries.length - 1))
-      if (index < 0) throw new ArtifactError('missing_files')
-      const start = Math.floor(index / limit) * limit
-      return {
-        path,
-        offset: start,
-        total: entries.length,
-        entries: entries.slice(start, start + limit),
-      }
-    } finally {
-      if (fd !== this.fd) closeSync(fd)
+    })
+    const sorter = new Intl.Collator('zh-CN', { numeric: true })
+    entries.sort((a, b) =>
+      a.kind === b.kind ? sorter.compare(a.name, b.name) : a.kind === 'directory' ? -1 : 1,
+    )
+    const limit = 100
+    const index = locate
+      ? entries.findIndex((entry) => entry.name === locate)
+      : Math.min(offset, Math.max(0, entries.length - 1))
+    if (index < 0) throw new ArtifactError('missing_files')
+    const start = Math.floor(index / limit) * limit
+    return {
+      path,
+      offset: start,
+      total: entries.length,
+      entries: entries.slice(start, start + limit),
     }
   }
-
   async readFile(path, preview) {
     const parts = browserParts(path, this.masks)
     if (!parts.length) throw new ArtifactError('unsafe_file')
     const file = openInput(this.fd, path, this.masks)
     try {
-      if (realpathSync('/proc/self/fd/' + file.fd) !== resolve(this.path, path))
-        throw new ArtifactError('unsafe_file')
+      files.verifyFile(this, path, file)
       if (file.current.size > 100_000_000n) throw new ArtifactError('file_size')
       if (preview && file.current.size > 16_000_000n) throw new ArtifactError('preview_size')
       const { bytes } = await snapshot(file, new AbortController().signal)
       unchanged(this, path, file.current)
       return bytes
     } finally {
-      closeSync(file.fd)
+      release(file.fd)
     }
   }
 
@@ -326,64 +180,19 @@ export class Workspace {
       if (['ELOOP', 'ENOTDIR'].includes(error.code)) return failure('unsafe_file', index)
       return failure('read_failed', index)
     } finally {
-      for (const { fd } of files) closeSync(fd)
+      for (const { fd } of files) release(fd)
     }
   }
-}
-
-// Stage on the same filesystem and link without replacement on first save.
-// Only the trusted workbench can confirm a replacement after a conflict.
-export function fileVersion(st) {
-  return createHash('sha256')
-    .update([st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].join('/'))
-    .digest('hex')
 }
 
 export function writeOutput(workspace, path, source, expected, recheck, mode, beforeCommit) {
-  const parts = safeParts(path, workspace.masks)
-  const name = parts.pop()
-  const parent = descend(workspace.fd, parts)
-  const destination = fdPath(parent, name)
-  const stage = fdPath(parent, '.sps-' + randomUUID())
-  let staged = false
-  try {
-    if (
-      realpathSync('/proc/self/fd/' + parent) !== resolve(workspace.path, ...parts) ||
-      stat(parent).dev !== stat(workspace.fd).dev
-    )
-      throw new ArtifactError('unsafe_file')
-    const previous = lstatSync(destination, { bigint: true, throwIfNoEntry: false })
-    if (previous) {
-      if (!previous.isFile() || previous.nlink !== 1n) throw new ArtifactError('unsafe_file')
-      const version = fileVersion(previous)
-      if (expected !== version) return { conflict: true, version }
-    } else if (expected != null) return { conflict: true }
-    if (Buffer.isBuffer(source)) writeFileSync(stage, source, { flag: 'wx', mode: 0o600 })
-    else copyFileSync(source, stage, constants.COPYFILE_EXCL)
-    staged = true
-    if (mode !== undefined) chmodSync(stage, mode & 0o777)
-    const fd = openSync(stage, flags)
-    try {
-      fsyncSync(fd)
-      beforeCommit?.(stat(fd))
-    } finally {
-      closeSync(fd)
-    }
-    recheck()
-    if (realpathSync('/proc/self/fd/' + parent) !== resolve(workspace.path, ...parts))
-      throw new ArtifactError('unsafe_file')
-    if (previous) {
-      const now = lstatSync(destination, { bigint: true })
-      if (!now.isFile() || fileVersion(now) !== expected || now.nlink !== 1n)
-        return { conflict: true }
-      renameSync(stage, destination)
-      staged = false
-    } else {
-      linkSync(stage, destination)
-    }
-    return { saved: true, path: resolve(workspace.path, ...parts, name) }
-  } finally {
-    if (staged) unlinkSync(stage)
-    if (parent !== workspace.fd) closeSync(parent)
-  }
+  return files.commit(
+    workspace,
+    safeParts(path, workspace.masks),
+    source,
+    expected,
+    recheck,
+    mode,
+    beforeCommit,
+  )
 }

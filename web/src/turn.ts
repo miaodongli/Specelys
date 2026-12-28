@@ -22,6 +22,7 @@ export class Turn {
   partial = ''
   summary = ''
   progress = ''
+  preparing = false
   error = ''
   constructor(id: string, project: string) {
     this.id = id
@@ -45,6 +46,7 @@ export class Turn {
     this.partial = ''
     this.summary = ''
     this.progress = ''
+    this.preparing = false
     this.inUse.clear()
     this.supplement?.abort()
     this.supplement = undefined

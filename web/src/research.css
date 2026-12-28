@@ -1,0 +1,189 @@
+.sheet:has(.research) {
+  width: min(600px, 94vw);
+}
+.research {
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+.research fieldset {
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  border: 0;
+}
+.research nav,
+.r-context,
+.r-actions,
+.r-fields,
+.r-member,
+.r-grant {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.research nav {
+  margin: 10px 0 16px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--line);
+}
+.research h3 {
+  margin: 20px 0 8px;
+  font-size: 1em;
+}
+.research p {
+  margin: 8px 0 12px;
+  color: var(--subtle);
+}
+.research button {
+  font-size: var(--sub-size);
+  padding: 6px 10px;
+  border-radius: 8px;
+  gap: 5px;
+}
+.research button[aria-pressed='true'] {
+  background: var(--selected);
+  color: var(--selected-ink);
+  font-weight: 600;
+}
+.research .r-submit {
+  background: var(--ink);
+  color: var(--surface);
+  border: 1px solid var(--line);
+}
+.research form {
+  background: var(--feedback);
+  padding: 4px 14px 14px;
+  margin: 12px 0;
+  border-radius: 12px;
+}
+.research .r-fields label {
+  flex: 1;
+  min-width: 140px;
+  margin-top: 0;
+}
+.r-context,
+.r-grant {
+  justify-content: space-between;
+  color: var(--subtle);
+  font-size: var(--sub-size);
+}
+.r-context select {
+  margin: 0;
+  max-width: 58%;
+  font-size: inherit;
+  padding: 7px 10px;
+}
+.r-context > span,
+.r-grant > span {
+  flex: 1;
+  min-width: 0;
+}
+.r-purpose {
+  border-left: 3px solid var(--accent);
+  padding: 4px 13px;
+  margin: 14px 0 17px;
+}
+.r-purpose b {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: 550;
+  color: var(--subtle);
+  font-size: var(--sub-size);
+}
+.r-record {
+  border-bottom: 1px solid var(--line);
+  padding: 14px 0;
+}
+.r-record summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px;
+  cursor: pointer;
+  font-size: var(--sub-size);
+}
+.r-record summary::marker {
+  content: '';
+}
+.r-record summary > span:first-child::before {
+  content: '›';
+  display: inline-block;
+  margin-right: 8px;
+  font-size: 1.16em;
+  color: var(--subtle);
+}
+.r-record[open] summary > span:first-child::before {
+  transform: rotate(90deg);
+}
+.r-record summary small {
+  color: var(--subtle);
+  font-size: inherit;
+}
+.r-record summary:hover .r-text {
+  color: var(--accent);
+}
+.r-text {
+  grid-column: 1/-1;
+  font-size: var(--ui-size);
+  line-height: 1.65;
+}
+.r-state,
+.r-hint {
+  color: var(--success);
+}
+.r-hint {
+  margin-top: 10px;
+  font-size: var(--sub-size);
+}
+.research .r-flag {
+  color: var(--warning);
+}
+.r-member,
+.r-grant {
+  padding: 10px 0;
+  font-size: var(--sub-size);
+}
+.r-grant button {
+  color: var(--danger);
+}
+.research .r-actions {
+  gap: 4px;
+}
+.research .r-actions button {
+  background: var(--feedback);
+}
+.research .r-actions button:hover {
+  background: var(--hover);
+}
+@media (max-width: 480px) {
+  .research nav {
+    gap: 0;
+  }
+  .research nav button {
+    padding: 6px 8px;
+  }
+  .sheet:has(.research) .sheetBody {
+    padding: 14px;
+  }
+}
+
+.r-usage {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  color: var(--subtle);
+  font-size: var(--sub-size);
+}
+.r-usage summary {
+  cursor: pointer;
+}
+.r-usage dl {
+  margin: 10px 0;
+}
+.r-usage dl > div {
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 3px 0;
+}

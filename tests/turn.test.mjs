@@ -27,6 +27,7 @@ test('运行中每次换一句提示，取消当前任务不会影响另一条�
   b.supplement = new AbortController()
   a.queued.push('first')
   b.queued.push('second')
+  a.preparing = true
   a.partial = 'A'
   b.partial = 'B'
   a.draft = 'left'
@@ -37,6 +38,7 @@ test('运行中每次换一句提示，取消当前任务不会影响另一条�
   assert.equal(b.request.signal.aborted, false)
   assert.equal(b.supplement.signal.aborted, false)
   a.finish()
+  assert.equal(a.preparing, false)
   assert.equal(a.partial, '')
   assert.equal(b.partial, 'B')
   assert.equal(a.draft, 'left')

@@ -29,6 +29,7 @@ await run(async ({ page, btn, info, project, connect, submit, shot, models, rest
     'exec_command',
     'plugin_call',
     'plugin_discover',
+    'research',
     'view_image',
     'write_stdin',
   ]
@@ -58,7 +59,11 @@ await run(async ({ page, btn, info, project, connect, submit, shot, models, rest
   await restart(hash)
   await page.getByText('独立模型切换通过。', { exact: true }).waitFor()
   await btn('选择模型').click()
-  await btn('切换模型').click()
+  const picker = page.locator('.picker-popup')
+  assert.equal(await picker.locator('.provider-option').count(), 2)
+  assert.equal(await picker.locator('.model-option').count(), 0)
+  await picker.getByRole('button', { name: 'DeepSeek API' }).click()
+  assert.equal(await picker.locator('[data-model^="gpt-"]').count(), 0)
   await page.locator('.model-option[data-model="deepseek-flash"]').waitFor()
   await shot('03-chat')
 })

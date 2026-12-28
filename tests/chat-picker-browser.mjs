@@ -188,7 +188,7 @@ async function desktop() {
   try {
     const { url, version } = await next()
     assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/$/)
-    assert.notEqual(new URL(url).port, '17836')
+    assert.notEqual(new URL(url).port, '6060')
     browser = await chromium.launch({
       channel: 'chrome',
       headless: true,
@@ -294,7 +294,8 @@ async function desktop() {
     assert.equal(await dial.locator('.reason-value').innerText(), 'medium')
     const start = performance.now()
     await picker.click()
-    const showList = () => menu.getByRole('button', { name: '切换模型' }).click()
+    const showList = () => menu.getByRole('button', { name: 'ChatGPT', exact: true }).click()
+    assert.equal(await menu.locator('.provider-option').count(), 1)
     assert.equal(await menu.locator('.model-option').count(), 0)
     await slider.waitFor()
     const openMs = Math.round(performance.now() - start)
@@ -306,7 +307,7 @@ async function desktop() {
     await menu.getByText('正在更新').waitFor()
     assert.equal(await menu.locator('.model-option').count(), 6)
     await screen('cached')
-    await menu.getByRole('button', { name: '返回推理强度' }).click()
+    await menu.getByRole('button', { name: '返回供应商' }).click()
     await page.keyboard.press('Escape')
     await menu.waitFor({ state: 'hidden' })
     assert.equal(await picker.getAttribute('aria-expanded'), 'false')
@@ -325,7 +326,8 @@ async function desktop() {
     await screen('effort')
     await showList()
     await menu.locator('[data-model="gpt-fixture-fixed"]').click()
-    await menu.getByText('此模型使用服务默认推理设置。').waitFor()
+    await menu.locator('.provider-option[aria-current]').waitFor()
+    assert.equal(await menu.locator('.reasoning').count(), 0)
     assert.equal(await slider.count(), 0)
     assert.equal(await dial.locator('.reason-value').count(), 0)
     await screen('fixed')
@@ -377,7 +379,7 @@ async function desktop() {
     assert.equal((await removed).removed, true)
     await open('bundled')
     await picker.click()
-    if (await menu.getByRole('button', { name: '切换模型' }).count()) await showList()
+    await showList()
     await menu.getByText('内置候选 · 以账号权限为准').waitFor()
     assert.equal(await menu.locator('[data-model="' + target + '"]').count(), 0)
     const bundled = await menu.locator('.model-option').count()

@@ -51,9 +51,9 @@ export function viewKind(name: string) {
     return 'text'
   return 'other'
 }
-// Use a desktop path when SPS already knows the Windows drive mapping.
+// The server supplies a display path for mapped volumes. File API paths always use '/'.
 export function displayFilePath(project: { path: string; displayPath?: string }, relative: string) {
-  if (project.displayPath && /^[A-Za-z]:\\/.test(project.displayPath))
+  if (project.displayPath?.includes('\\'))
     return project.displayPath.replace(/\\$/, '') + '\\' + relative.replaceAll('/', '\\')
   return joinPath(project.path, relative)
 }

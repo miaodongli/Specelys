@@ -65,14 +65,29 @@ function config(obj, depth = 0) {
   if (Object.keys(value).length) return value
 }
 
+// This grant can only be used for a single root selection identifier,
+// never as an allowed column name in a table of readings.
+const selectionNumber = Symbol('selection')
 function permission(prompts) {
   const request = prompts.join('\n')
+  // “分别汇报” contains “别汇报”. Disambiguate the adverb only at a
+  // clause boundary or after 请. Keep other negatives and all grants intact.
+  const denialText = request.replace(
+    /(^|[请\s，。；！？、：,;!?:])分别(?=汇报|返回|显示|列出|输出|提供|读取)/gu,
+    '$1逐一',
+  )
   const denied =
     /(?:不(?:要|用|必|许)?|禁止|别|无需)(?:.{0,5})(?:提供|告诉|显示|列出|汇报|发送|上传|返回|读取|输出|上云|交给模型)|仅(?:在)?本(?:机|地)|local.only/i.test(
-      request,
+      denialText,
     )
   const grants = new Set()
   if (denied) return grants
+  if (
+    /(?:读取|核对|查看|显示|返回)(?:当前|现在的)?选区|(?:read|check|show) (?:the )?(?:current )?selection\b/i.test(
+      request,
+    )
+  )
+    grants.add(selectionNumber)
   // Match explicit fields in this turn alone. Never infer permission from
   // previous answers, the model's requested section, or a plugin notification.
   for (const [pattern, keys] of [
@@ -205,6 +220,14 @@ function readPage(data, args, prompts) {
   if (!safeSections.has(section) || (data.section !== undefined && data.section !== section)) return
   const grants = permission(prompts)
   const result = { section, ...row(data, section, grants) }
+  if (
+    section === 'summary' &&
+    grants.has(selectionNumber) &&
+    !own(data, 'rows') &&
+    integer(data.selected) &&
+    data.selected <= 999999
+  )
+    result.selected = data.selected
   for (const k of ['total', 'offset', 'nextOffset']) {
     if (integer(data[k]) || (k === 'nextOffset' && data[k] === null)) result[k] = data[k]
   }

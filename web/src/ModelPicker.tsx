@@ -9,6 +9,8 @@ import {
   X,
 } from '@phosphor-icons/react'
 import { effortLevels, selected, serviceName, type Connection, type Choice } from './library'
+import { ProviderMark } from './ProviderMark'
+import type { Service } from './session'
 import './picker.css'
 
 export function ModelPicker({
@@ -26,20 +28,34 @@ export function ModelPicker({
   choose: (value: Choice) => void
   tune: (level?: string) => void
   refreshing: boolean
-  settings: () => void
+  settings?: () => void
 }) {
   const current = selected(services, choice)
   const display = current ? (current.id ? current.name || current.id : '默认模型') : '选择模型'
   const [menu, show] = useState(false)
-  const [browsing, browse] = useState(false)
+  const [provider, browse] = useState<Service>()
+  const available = services.filter((s) => s.models.length)
+  const service = available.find((s) => s.provider === provider)
+  const lastProvider = useRef<Service | undefined>(undefined)
   const [filter, search] = useState('')
   const root = useRef<HTMLDivElement>(null)
   const popup = useRef<HTMLDivElement>(null)
   const levels = effortLevels.filter((level) => current?.efforts.includes(level))
   const preference = choice?.effort ?? current?.defaultEffort
   const setting = preference && levels.includes(preference) ? preference : undefined
-  const hasEffort = levels.length > 0
   const term = filter.trim().toLowerCase()
+  const matches =
+    service?.models.filter((model) => (model.name + ' ' + model.id).toLowerCase().includes(term)) ??
+    []
+  function enter(id?: Service) {
+    search('')
+    if (id) lastProvider.current = id
+    browse(id)
+  }
+  function close() {
+    show(false)
+    root.current?.querySelector<HTMLButtonElement>('.model-picker')?.focus({ preventScroll: true })
+  }
   useEffect(() => {
     if (disabled) show(false)
   }, [disabled])
@@ -71,20 +87,21 @@ export function ModelPicker({
       if (!root.current?.contains(event.target as Node)) show(false)
     }
     function esc(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
-        if (browsing && current) {
-          browse(false)
-          return
-        }
-        show(false)
-        trigger.focus()
-      }
+      if (event.key !== 'Escape' || event.isComposing) return
+      event.preventDefault()
+      if (service) enter()
+      else close()
     }
     place()
-    panel
-      .querySelector<HTMLElement>(browsing ? '.model-search input' : '.picker-switch')
-      ?.focus({ preventScroll: true })
-    panel.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' })
+    const rows = Array.from(panel.querySelectorAll<HTMLButtonElement>('.provider-option'))
+    const initial = service
+      ? panel.querySelector<HTMLInputElement>('.model-search input')
+      : (rows.find((row) => row.dataset.provider === lastProvider.current) ?? rows[0])
+    initial?.focus({ preventScroll: true })
+    const active = service
+      ? panel.querySelector<HTMLElement>('.model-option[aria-pressed=true]')
+      : initial
+    active?.scrollIntoView({ block: 'nearest' })
     window.addEventListener('resize', place)
     window.addEventListener('scroll', place, true)
     document.addEventListener('pointerdown', outside)
@@ -97,26 +114,14 @@ export function ModelPicker({
       document.removeEventListener('focusin', outside)
       document.removeEventListener('keydown', esc)
     }
-  }, [menu, browsing, current?.id])
+  }, [menu, service?.provider])
 
-  if (!services.some((s) => s.models.length))
+  if (!available.length)
     return (
-      <button className="provider" disabled={disabled} onClick={settings}>
+      <button className="provider" disabled={disabled || !settings} onClick={settings}>
         <GearSix /> 连接模型 <CaretDown />
       </button>
     )
-  const matches =
-    !menu || !browsing
-      ? []
-      : services
-          .map((service) => {
-            const name = serviceName(service.provider, services)
-            const models = service.models.filter((m) =>
-              (name + ' ' + m.name + ' ' + m.id).toLowerCase().includes(term),
-            )
-            return { service, name, models }
-          })
-          .filter((row) => row.models.length > 0)
   return (
     <div ref={root} className="picker">
       <button
@@ -129,8 +134,8 @@ export function ModelPicker({
         title={current ? [display, setting].filter(Boolean).join(' · ') : '选择模型'}
         disabled={disabled}
         onClick={() => {
-          search('')
-          browse(!current)
+          lastProvider.current = choice?.provider
+          enter()
           show(!menu)
         }}
       >
@@ -139,156 +144,161 @@ export function ModelPicker({
         <CaretDown />
       </button>
       {menu && (
-        <div
-          className={'picker-popup' + (browsing ? ' browsing' : '')}
-          ref={popup}
-          role="dialog"
-          aria-label="选择模型"
-        >
-          {browsing ? (
-            <>
-              <div className="picker-head">
-                {current && (
-                  <button className="icon" aria-label="返回推理强度" onClick={() => browse(false)}>
-                    <CaretLeft />
-                  </button>
-                )}
-                <label className="model-search">
-                  <MagnifyingGlass />
-                  <input
-                    type="search"
-                    aria-label="搜索模型"
-                    placeholder="搜索模型或提供商"
-                    value={filter}
-                    onChange={(e) => search(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (
-                        e.key === 'ArrowDown' ||
-                        (e.key === 'Enter' && !e.nativeEvent.isComposing)
-                      ) {
-                        e.preventDefault()
-                        const el = popup.current?.querySelector<HTMLButtonElement>('.model-option')
-                        if (e.key === 'Enter') el?.click()
-                        else el?.focus()
-                      }
-                    }}
-                  />
-                </label>
-                <button className="icon" aria-label="关闭模型菜单" onClick={() => show(false)}>
-                  <X />
+        <div className="picker-popup" ref={popup} role="dialog" aria-label="选择模型">
+          <div className="picker-head">
+            {service && (
+              <button className="icon" aria-label="返回供应商" onClick={() => enter()}>
+                <CaretLeft />
+              </button>
+            )}
+            <b>{service ? serviceName(service.provider, services) : '模型供应商'}</b>
+            {service?.provider === 'codex' && (
+              <small role="status">
+                {service.source === 'bundled'
+                  ? '内置候选 · 以账号权限为准'
+                  : refreshing
+                    ? '正在更新'
+                    : service.error
+                      ? '本机缓存'
+                      : ''}
+              </small>
+            )}
+            <button className="icon" aria-label="关闭模型菜单" onClick={close}>
+              <X />
+            </button>
+          </div>
+          {service && (
+            <label className="model-search">
+              <MagnifyingGlass />
+              <input
+                type="search"
+                aria-label="搜索模型"
+                placeholder="搜索模型"
+                autoComplete="off"
+                value={filter}
+                onChange={(e) => search(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return
+                  if (e.key === 'ArrowDown' || e.key === 'Enter') {
+                    e.preventDefault()
+                    const el = popup.current?.querySelector<HTMLButtonElement>('.model-option')
+                    if (e.key === 'Enter') el?.click()
+                    else el?.focus()
+                  }
+                }}
+              />
+            </label>
+          )}
+          <div
+            key={service?.provider ?? 'providers'}
+            className="model-groups"
+            role="group"
+            aria-label={service ? serviceName(service.provider, services) : '模型供应商'}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return
+              if (e.key === 'ArrowLeft' && service) return enter()
+              if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+              e.preventDefault()
+              const list = Array.from(e.currentTarget.querySelectorAll('button'))
+              const n =
+                list.indexOf(document.activeElement as HTMLButtonElement) +
+                (e.key === 'ArrowUp' ? -1 : 1)
+              if (n < 0) popup.current?.querySelector('input')?.focus()
+              else list[n]?.focus()
+            }}
+          >
+            {!service
+              ? available.map((item) => {
+                  const name = serviceName(item.provider, services)
+                  const active = current && choice?.provider === item.provider
+                  return (
+                    <button
+                      className="provider-option"
+                      key={item.provider}
+                      data-provider={item.provider}
+                      aria-label={name}
+                      aria-current={active ? 'true' : undefined}
+                      onClick={() => enter(item.provider)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'ArrowRight') enter(item.provider)
+                      }}
+                    >
+                      <ProviderMark id={item.provider} />
+                      <span>{name}</span>
+                      {active && <Check weight="bold" />}
+                      <CaretRight />
+                    </button>
+                  )
+                })
+              : matches.map((m) => {
+                  const active = choice?.provider === service.provider && choice.model === m.id
+                  return (
+                    <button
+                      className="model-option"
+                      key={m.id}
+                      data-model={m.id}
+                      aria-pressed={active}
+                      title={m.id || m.name}
+                      onClick={() => {
+                        choose({ provider: service.provider, model: m.id })
+                        enter()
+                      }}
+                    >
+                      <span>
+                        {m.name || m.id || '默认模型'}
+                        {m.name && m.id && m.name.toLowerCase() !== m.id.toLowerCase() && (
+                          <small>{m.id}</small>
+                        )}
+                      </span>
+                      {active && <Check weight="bold" />}
+                    </button>
+                  )
+                })}
+            {service && !matches.length && <p className="no-models">未找到匹配的模型</p>}
+          </div>
+          {!service && levels.length > 0 && (
+            <div className="reasoning">
+              <div className="effort-head">
+                <span>推理强度</span>
+                {!setting && <b>跟随模型</b>}
+                <button disabled={!choice?.effort} onClick={() => tune()}>
+                  恢复默认
                 </button>
               </div>
-              <div
-                className="model-groups"
-                onKeyDown={(e) => {
-                  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
-                  e.preventDefault()
-                  const list = Array.from(e.currentTarget.querySelectorAll('button'))
-                  const n =
-                    list.indexOf(document.activeElement as HTMLButtonElement) +
-                    (e.key === 'ArrowUp' ? -1 : 1)
-                  if (n < 0) popup.current?.querySelector('input')?.focus()
-                  else list[n]?.focus()
-                }}
-              >
-                {matches.map(({ service, name, models }) => (
-                  <div key={service.provider} role="group" aria-label={name}>
-                    <div className="group-label">
-                      {name}
-                      {service.provider === 'codex' && (
-                        <small>
-                          {service.source === 'bundled'
-                            ? '内置候选 · 以账号权限为准'
-                            : refreshing
-                              ? '正在更新'
-                              : service.error
-                                ? '本机缓存'
-                                : ''}
-                        </small>
-                      )}
-                    </div>
-                    {models.map((m) => {
-                      const active = choice?.provider === service.provider && choice.model === m.id
-                      return (
-                        <button
-                          className="model-option"
-                          key={m.id}
-                          data-model={m.id}
-                          aria-pressed={active}
-                          title={m.id || m.name}
-                          onClick={() => {
-                            search('')
-                            choose({ provider: service.provider, model: m.id })
-                            browse(false)
-                          }}
-                        >
-                          <span>
-                            {m.name || m.id}
-                            {m.name && m.id && m.name.toLowerCase() !== m.id.toLowerCase() && (
-                              <small>{m.id}</small>
-                            )}
-                          </span>
-                          {active && <Check weight="bold" />}
-                        </button>
-                      )
-                    })}
-                  </div>
-                ))}
-                {!matches.length && <p className="group-label">未找到匹配的模型</p>}
-              </div>
-            </>
-          ) : (
-            <>
-              <button
-                className="picker-switch"
-                aria-label="切换模型"
-                onClick={() => {
-                  search('')
-                  browse(true)
-                }}
-              >
-                <span>{display}</span>
-                <small>切换模型</small>
-                <CaretRight />
-              </button>
-              {hasEffort && (
-                <div className="reasoning">
-                  <div className="effort-head">
-                    <span>推理强度</span>
-                    <b>{setting || '跟随模型'}</b>
-                    <button disabled={!choice?.effort} onClick={() => tune()}>
-                      恢复默认
-                    </button>
-                  </div>
-                  {/* Without an advertised default, the first explicit choice
+              {/* Without an advertised default, the first explicit choice
                   activates the thumb. Never guess an initial level. */}
-                  {setting && levels.length > 1 && (
-                    <input
-                      type="range"
-                      aria-label="推理强度"
-                      aria-valuetext={setting}
-                      min={0}
-                      max={levels.length - 1}
-                      step={1}
-                      value={levels.indexOf(setting)}
-                      onChange={(e) => tune(levels[e.currentTarget.valueAsNumber])}
-                    />
-                  )}
-                  <div className="effort-steps">
-                    {levels.map((level) => (
-                      <button
-                        key={level}
-                        aria-pressed={setting === level}
-                        onClick={() => tune(level)}
-                      >
-                        {level}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+              {setting && levels.length > 1 && (
+                <input
+                  type="range"
+                  aria-label="推理强度"
+                  aria-valuetext={setting}
+                  min={0}
+                  max={levels.length - 1}
+                  step={1}
+                  value={levels.indexOf(setting)}
+                  onChange={(e) => tune(levels[e.currentTarget.valueAsNumber])}
+                />
               )}
-              {current && !hasEffort && <p className="reason-note">此模型使用服务默认推理设置。</p>}
-            </>
+              <div className="effort-steps">
+                {levels.map((level) => (
+                  <button key={level} aria-pressed={setting === level} onClick={() => tune(level)}>
+                    {level}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {!service && (
+            <button
+              className="picker-settings"
+              disabled={!settings}
+              onClick={() => {
+                show(false)
+                settings?.()
+              }}
+            >
+              <GearSix /> 管理供应商
+            </button>
           )}
         </div>
       )}

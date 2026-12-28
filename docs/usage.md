@@ -4,7 +4,7 @@ SPS 在本机运行科研工作台。选择一个文件夹作为项目，打开�
 
 ## 从源码构建
 
-当前支持 Linux x86-64，包括 Windows 下的 Ubuntu WSL。安装包要求 Node.js 22.18 或更高版本。源码构建推荐 Node.js 24、npm、支持 Rust 2024 的稳定工具链、C 编译器、Python 3、curl 和 GNU tar。系统需要允许创建非特权用户命名空间，供隔离进程使用。建议在 Linux 文件系统中操作。
+当前支持 Linux x86-64，包括 Windows 下的 Ubuntu WSL。安装包要求 Node.js 22.18 或更高版本。源码构建推荐 Node.js 24、npm、支持 Rust 2024 的稳定工具链、C 编译器、Python 3.11+、curl、GNU tar、Bubblewrap、util-linux 和 iproute2。系统需要允许创建非特权用户命名空间，供隔离进程使用。建议在 Linux 文件系统中操作。
 
 ```bash
 git clone https://github.com/miaodongli/Specelys.git
@@ -21,7 +21,11 @@ node bin/sps.mjs web
 
 ## 运行
 
-在 Ubuntu x86-64 和 Node.js 22.18+ 下使用 `sps web`，默认入口为 `http://127.0.0.1:17836/`。`sps status` 查看本机服务，`sps stop` 在空闲时关闭。使用包内锁定的 Codex App Server 0.180.0。不读取或调用全局 Codex。首次启动不带专业插件。
+在 Ubuntu x86-64 和 Node.js 22.18+ 下使用 `sps web`，默认入口为 `http://127.0.0.1:6060/`。`sps status` 查看本机服务，`sps stop` 在空闲时关闭。使用[清单](../vendor/runtime-lock.json)锁定的包内 Codex App Server。不读取或调用全局 Codex。首次启动不带专业插件。
+
+从 0.17.1 开始，默认端口由 `17836` 改为 `6060`。旧书签请更新端口，保留原有的 `#chat=...` 部分。项目、对话、插件和模型连接沿用本机库。浏览器按站点保存的主题、字号等偏好可能需要重新选择。需要指定端口时，可用 `sps web --port 17836`，查看和停止时也带上相同的 `--port`。同端口已有其他服务时不会接管它。
+
+最后一个工作台标签页断开且任务结束后，启动器和本机服务会留约 3 秒等页面重连，随后自动退出。刷新或保留其他工作台标签页会保留服务。还没打开过页面的服务会等待首次访问。即使看不到启动终端，也可以在另一个 Ubuntu 终端用 `sps status` 检查，用 `sps stop` 停止空闲服务。有任务时请先让它完成或在界面上停止。
 
 在「设置 → 模型」中登录账号或添加 API 密钥。GLM、Kimi 和 Qwen 均使用常规按量 API，Qwen 默认使用北京地域。三家的候选型号随 SPS 安装，保存时不发推理请求，首条消息才会验证密钥和所选模型的访问权限。支持互操作的 WSL 使用 Windows 当前用户的 DPAPI 保存密钥。没有 DPAPI 的 Linux 使用私有目录中的 0600 明文文件，保存前请核对提示。
 
@@ -31,6 +35,28 @@ node bin/sps.mjs web
 - 已识别的科研原件、未知格式、插件写出的专业成果、链接和隐藏文件不进入副本。输入按格式、名称及表头中的单位和已声明范围识别，不用首尾读数猜测。看不出类型时会询问。确认类型不会给模型开放原件。
 - 消息、命令输出、项目相对文件名、字节数、类型提示、状态和处理参数可能送到云端模型。原始点、逐点处理结果、自由备注和原始回执留在本机，按本轮需求返回受限的派生字段。请勿把科研原件、原始读数或密钥嵌入普通脚本、文档或对话。
 - 单个普通文件最多 100 MB，副本每次同步最多 512 MiB。依赖和编译缓存目录不复制。需要查阅原件时请使用本机项目文件或专业工作台。
+
+首次发送时会准备项目副本。准备超过 450 毫秒后显示「正在准备项目文件」，可点输入框旁的停止按钮。重复发送时，同一会话会核对文件版本并复用未变化的内容。隐藏目录、带 `pyvenv.cfg` 或 `conda-meta` 标记的环境和常见依赖目录不会复制，详见[项目文件隔离](architecture/project-privacy.md)。
+
+| 如果出现 | 优先检查 |
+| --- | --- |
+| 项目文件准备失败 | 项目文件夹身份、读写权限、剩余空间。不要把虚拟环境本身作为项目根目录。 |
+| 与 SPS 本机服务的连接中断 | 在 Ubuntu 运行 `sps status`。若服务已停，运行 `sps web`。 |
+| 连接模型服务失败或响应中断 | 检查模型网络连接、代理与服务可用性。 |
+| 模型供应商返回错误 | 按明确返回的错误类型或 HTTP 状态检查凭据、额度、模型权限或服务状态。 |
+
+## 研究记录与课题
+
+可以直接说“甲是对照，乙是处理组，两组都在 23 °C。我猜乙更易褪色，尚未实测”。模型按研究价值决定是否调用研究工具。展开答复上方的「研究记录操作」可看实际成功或失败。答复中复述了条件，不一定已经写入。
+
+在输入框下方或工作台的 Agent 侧栏打开「研究记录」。
+
+- **本对话**。展开条目看研究者原话、模型整理、插件依据、消息出处和前版。可以确认、纠正、否决、撤销、删除或授权。模型自行写的解释默认待验证。条件改变后请检查关联判断，尤其是一句话中同时提到组别、时间和温度的情况。
+- **课题与任务**。多条对话可以归在同一课题下，不要求改变项目目录。也可把独立对话归入项目。课题名只用于本机整理。暂停、结束或归档会停止自动使用相应记录，重新激活后仍有效的授权可以恢复。「清空模型近期问答」保留本机显示和长期记录。停用本对话记忆后，下一轮不再接续先前推理。
+- **获准引用**。在来源对话展开单条记录，选择目标项目或对话、访问范围和期限。只发现时提供编号与类别，引用时仅提供选中的原文，读取时可使用该条内容。接收方还要使用授权所指的账号和型号。不同账号、不同模型与其他对话没有默认读取权。
+- **本机保留**。补充记录可选择只存本机。单项派生字段按“名称 = 数值 单位”录入，默认只存本机，需要时单独授权。不要录入原始读数、曲线、截图或密钥。撤回授权会停止相关运行实例，并清除可重用的旧问答。已完成的历史传输无法撤回。
+
+助手会按需用工具检索记录。一次工具往返可能增加付费请求。支持用量上报的模型可在「研究记录 → 课题与任务」展开「上轮用量」查看数字，实际费用以服务商为准。更多原理与边界见[科研会话与上下文](architecture/research-context.md)。
 
 ## 对话与文件
 
@@ -55,11 +81,42 @@ node bin/sps.mjs web
 完成构建后，在仓库根目录执行以下命令。显式指定本次构建的启动器，确保生命周期测试不会选到其他安装版本。
 
 ```bash
+npm run check:boundaries
 npm run verify:runtime
+npm run core:verify
 SPS_CLI="$PWD/bin/sps.mjs" npm test
+cargo fmt --manifest-path backend/Cargo.toml --check
+cargo clippy --manifest-path backend/Cargo.toml --locked --all-targets -- -D warnings
 cargo test --manifest-path backend/Cargo.toml --locked
 ```
 
 自动化测试使用临时项目、合成输入和本机模拟模型，不需要个人 API 密钥。浏览器专项用例单独运行，配置示例见 [Arrow Lab](../sdk/examples/arrows/README.md)。模拟响应可以检验工具调用与权限控制，模型自主判断需单独验证。
 
 `npm pack` 可生成本机安装包。插件接入请查看[协议 v1](architecture/protocol-v1.md)与[字段保护规则](architecture/project-privacy.md)。
+
+## 独立安装与回归
+
+当前包保留 `private` 标记。以下命令只在本机打包和安装，不会向公共源发布。用新的安装前缀隔离已有入口。开发机需要 Rust，安装已打好的包只运行 Node 与包内预编译程序。
+
+```bash
+pkg="$PWD/$(npm pack --silent | tail -n 1)"
+prefix="$(mktemp -d)"
+npm install --offline --no-audit --no-fund -g --prefix "$prefix" "$pkg"
+"$prefix/bin/sps" --version
+SPS_CLI="$prefix/bin/sps" npm test
+SPS_CLI="$prefix/bin/sps" bash tests/isolated-runtime.sh
+node tests/platform/npm-loopback.mjs "$pkg"
+node tests/platform/linux-benchmark.mjs "$prefix/bin/sps" --research-idle
+```
+
+本机包源测试在环回地址提供刚打出的唯一包，分别以空缓存验证 `npm install -g specelys` 与 `npx specelys web --no-open`。需将环境与公共 npm 上可能存在的同名包区分。手上只有归档时可以直接执行 `npx --offline --yes --package="$pkg" sps web`。需要隔离账号和项目时另设空的 `HOME` 并指定临时端口。基准默认五轮，`--idle` 再等一次真实空闲释放，`--detail` 分阶段记录被测进程名和 PSS 峰值。
+
+`node tests/platform/linux-preparation-benchmark.mjs` 使用合成项目测首次准备、无变化和单个文件原地改写。Windows Chrome 下，`tests/preparation-browser.mjs` 用隔离项目和环回服务测试慢准备、停止、各类断线、供应商错误及恢复。`tests/lifecycle-browser.mjs` 在默认端口空闲时测试刷新、多个标签、关闭最后一页和整个浏览器后的进程退出。两者均使用 Windows 的 `SPS_PLAYWRIGHT` 和 Linux 的 `SPS_CLI`。
+
+Windows Chrome 混合文件测试用 `tests/project-privacy-browser.mjs`。按 Arrow Lab 说明配置 Playwright 和 Linux 的 `SPS_CLI`，不设置 `SPS_CATALOG`。该用例用隔离项目与模拟接收端检验科研文件保护、普通文本、Markdown、Python、实际请求和写回。交互验收还需在可见浏览器核对真实模型、双插件、手动改参、取消与恢复。只使用授权的合成副本。
+
+系统实现和后续移植见[平台边界](architecture/platform.md)。查询、检查候选、验收、采用及回退见[Codex Core 维护](architecture/core-upgrade.md)。运行 `npm run core:status` 可离线核对开发目录，附加 `-- --online` 才查官方最新版本。
+
+另有双插件回执回归 `tests/plugin-privacy-browser.mjs`。提供带有 GhostFTIR 1.0.1、GhostXPS 0.1.0 的受信任本机测试目录，令 `SPS_CATALOG` 指向其 Linux 目录文件。用例在独立 HOME 安装两种插件，生成两份合成输入，验证只返回授权计数、拒绝原始点、下一轮明确拒绝后不再提供计数。
+
+Windows Chrome 研究会话验收使用 `tests/research-browser.mjs` 和 `tests/revocation-browser.mjs`，由安装版和独立模拟服务完成。前者覆盖课题、多对话隔离、指定选段、撤回、重启和独立对话归入项目。后者在第二个窗口已经读取临时授权时撤回，核对连接中断以及下一轮实际请求。双插件用例还在真实 GUI 中只修改 B，核对 A 继续有效、旧比较失效、未保存关闭后无法复核，并检验工作台主动通知不会成为下一轮指令。

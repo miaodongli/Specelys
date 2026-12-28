@@ -1,7 +1,8 @@
 import catalog from './models.json' with { type: 'json' }
 import { BlockList, isIP } from 'node:net'
 
-export class PublicError extends Error {}
+import { PublicError } from './errors.mjs'
+export { PublicError }
 
 export const isCustom = (provider) =>
   typeof provider === 'string' && /^custom_[a-f0-9]{32}$/.test(provider)

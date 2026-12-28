@@ -25,8 +25,8 @@ import {
   credentialId,
   modelCapabilities,
 } from '../agent/connections.mjs'
-import { cacheChatModels, candidates } from '../agent/catalog.mjs'
-import { PublicError, Runtime } from '../agent/runtime.mjs'
+import { cacheChatModels, candidates } from '../agent/codex/catalog.mjs'
+import { PublicError, Runtime, version as runtimeVersion } from '../agent/codex/runtime.mjs'
 import { isCustom, isProvider, validEndpoint, validModelId, validateKey } from '../agent/providers.mjs'
 
 const key = 'sps-local-fixture'
@@ -367,7 +367,7 @@ test('ChatGPT 已确认的默认模型、缓存时效与原生目录身份校验
   const nativeFile = join(chat, 'models_cache.json')
   const privateFile = join(dir, 'codex.json')
   const native = {
-    client_version: '0.180.0',
+    client_version: runtimeVersion,
     fetched_at: new Date().toISOString(),
     identity: key,
     models: [

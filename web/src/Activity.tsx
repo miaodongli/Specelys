@@ -10,13 +10,15 @@ export function Activity({ messages, start }: { messages: Message[]; start: numb
   const rows: Message[] = []
   let commands = 0,
     operations = 0,
+    research = 0,
     warnings = 0,
     latest = ''
   for (let i = start; isActivity(messages[i]); i++) {
     const item = messages[i]
     rows.push(item)
-    if (item.role === 'error') warnings++
+    if (item.role === 'error' || item.activity === 'research-warning') warnings++
     if (item.role === 'summary') latest = item.text.replace(/[#*_\n]+/g, ' ').trim()
+    else if (item.activity) research++
     else if (item.text.startsWith(shellTag)) commands++
     else operations++
   }
@@ -25,6 +27,7 @@ export function Activity({ messages, start }: { messages: Message[]; start: numb
   const activity = [
     commands ? commands + ' 条命令' : '',
     operations ? operations + ' 次插件操作' : '',
+    research ? research + ' 次研究记录操作' : '',
   ]
     .filter(Boolean)
     .join(' · ')
@@ -34,7 +37,7 @@ export function Activity({ messages, start }: { messages: Message[]; start: numb
         <CaretRight weight="bold" />
         <span>{activity || '进度摘要'}</span>
         {warnings > 0 && (
-          <span className="activity-notice" title="展开查看插件提示">
+          <span className="activity-notice" title="展开查看操作提示">
             <WarningCircle /> {warnings} 条提示
           </span>
         )}
@@ -46,7 +49,7 @@ export function Activity({ messages, start }: { messages: Message[]; start: numb
             <div className="activity-summary" key={i}>
               <Answer text={row.text} />
             </div>
-          ) : row.role === 'error' ? (
+          ) : row.role === 'error' || row.activity === 'research-warning' ? (
             <div key={i} className="msg error">
               <WarningCircle />
               {row.text}

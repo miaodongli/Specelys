@@ -13,7 +13,7 @@ const run = (cmd) =>
     encoding: 'utf8',
     windowsHide: true,
   }).trim()
-const url = 'http://127.0.0.1:17836/'
+const url = 'http://127.0.0.1:6060/'
 function request() {
   return new Promise((done) => {
     const req = get(url, { agent: false }, (res) => {

@@ -228,7 +228,9 @@ dialog {
   padding: 0;
   background: var(--surface);
   color: var(--ink);
-  box-shadow: 0 20px 70px #0b0b1428, 0 0 0 1px var(--line);
+  box-shadow:
+    0 20px 70px #0b0b1428,
+    0 0 0 1px var(--line);
 }
 dialog::backdrop {
   background: #12121451;
@@ -236,4 +238,29 @@ dialog::backdrop {
 h3 {
   font-size: var(--ui-size);
   margin: 17px 0 3px;
+}
+
+/* The picker and connection manager share a visual key. */
+.shell button .provider-mark {
+  color: var(--tone, var(--subtle));
+  padding: 5px;
+  width: 2.05rem;
+  height: 2.05rem;
+  border-radius: 9px;
+  background: color-mix(in srgb, currentColor 10%, var(--surface));
+}
+.provider-mark.openai {
+  --tone: light-dark(#087a63, #72d7ba);
+}
+.provider-mark.deepseek {
+  --tone: light-dark(#3461d6, #90b5ff);
+}
+.provider-mark.glm {
+  --tone: light-dark(#7b51bf, #b9a1ff);
+}
+.provider-mark.kimi {
+  --tone: light-dark(#4266a3, #9fc3ff);
+}
+.provider-mark.qwen {
+  --tone: light-dark(#7449d2, #c9aeff);
 }

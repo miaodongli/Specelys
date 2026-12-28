@@ -16,9 +16,9 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
-import { Account } from '../agent/account.mjs'
+import { Account } from '../agent/codex/account.mjs'
 import { Session } from '../agent/session.mjs'
-import { apiReasoning } from '../agent/runtime.mjs'
+import { apiReasoning } from '../agent/codex/runtime.mjs'
 
 // App Server protocol fixtures only. Both the runtime and login check are injected.
 class FakeRuntime extends EventEmitter {
@@ -372,7 +372,7 @@ test('登录状态只走注入的检查，按 loginId 关联成功回调，登�
   assert.ok(r.stopped)
   assert.deepEqual(await account.request('status'), { loggedIn: true, pending: false })
   assert.deepEqual(await account.request('logout'), { loggedIn: false })
-  assert.deepEqual(runtimes[1].requests, [{ method: 'account/logout', params: {} }])
+  assert.deepEqual(runtimes[1].requests, [{ method: 'account/logout', params: null }])
   assert.ok(runtimes[1].stopped)
 })
 

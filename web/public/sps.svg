@@ -1,1 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" stroke-linecap="round" stroke="#18191c" stroke-width="3.6" fill="none"><style>@media(prefers-color-scheme: dark){svg{stroke:#f4f4f5}}</style><path d="m3 18 6-11m0 18L20 4m-4 23L25 10m-1 15 5-9"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
+  <defs>
+    <linearGradient id="top" x1="6" y1="23" x2="40" y2="3" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#1768E9"/>
+      <stop offset=".52" stop-color="#0A9ED6"/>
+      <stop offset="1" stop-color="#23CDB9"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="6" y1="17" x2="42" y2="32" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#193BBD"/>
+      <stop offset=".44" stop-color="#357FFF"/>
+      <stop offset="1" stop-color="#3938C9"/>
+    </linearGradient>
+    <linearGradient id="base" x1="6" y1="45" x2="42" y2="24" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#464BE8"/>
+      <stop offset=".58" stop-color="#7057EE"/>
+      <stop offset="1" stop-color="#9F76FA"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#fold)" d="M5 17C5 12 10 8 16 8H25L16 16C14 18 15 19 18 19H30C38 19 43 23 43 31C43 36 38 40 32 40H23L32 32C34 30 33 29 30 29H18C10 29 5 25 5 17Z"/>
+  <path fill="url(#top)" d="M5 17C5 9 11 3 20 3H46L39 13H18C11 13 7 16 6 22Q5 20 5 17Z"/>
+  <path fill="url(#base)" d="M43 31C43 39 37 45 28 45H2L9 35H30C37 35 41 32 42 26Q43 28 43 31Z"/>
+</svg>

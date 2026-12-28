@@ -8,8 +8,7 @@
 .bar,
 .navItem,
 .thinking,
-.msg.agent > strong,
-.privacy {
+.msg.agent > strong {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -42,13 +41,13 @@
   flex-shrink: 0;
 }
 .brand-mark {
-  filter: brightness(0);
   flex: none;
 }
-:root[data-theme='dark'] .brand-mark {
-  filter: brightness(0) invert(1);
+.brandRow .brand-mark {
+  width: 30px;
+  height: 30px;
 }
-.rail > .navItem:last-child {
+.rail > .navItem[aria-label='帮助'] {
   margin-top: 12px;
 }
 .rail > .grow {
@@ -61,7 +60,7 @@
 }
 .brand {
   color: var(--ink);
-  padding: 6px 8px;
+  padding: 6px;
   gap: 9px;
 }
 .brandRow .icon {
@@ -530,8 +529,7 @@ input::placeholder {
   font-size: calc(var(--ui-size) + 4px);
   letter-spacing: -0.02em;
 }
-.sheetBody p,
-.privacy {
+.sheetBody p {
   color: var(--soft);
   font-size: var(--sub-size);
   line-height: 1.8;
@@ -559,15 +557,6 @@ input::placeholder {
   padding: 7px 13px;
   font-size: var(--sub-size);
   min-height: 36px;
-}
-.privacy {
-  align-items: flex-start;
-  background: var(--wash);
-  padding: 11px 13px;
-  border-radius: 8px;
-}
-.privacy svg {
-  margin-top: 3px;
 }
 .sheet .text {
   font-size: var(--sub-size);
@@ -660,7 +649,7 @@ input::placeholder {
     padding: 2px 10px;
     overflow: visible;
   }
-  .shell:not(.work) .rail > .navItem:last-child {
+  .shell:not(.work) .rail > .navItem[aria-label='帮助'] {
     margin-top: 0;
   }
   .brandRow {
@@ -734,4 +723,48 @@ input::placeholder {
   .talkTop > img {
     display: none;
   }
+}
+
+.sheet:has(.help-topics) {
+  width: min(540px, 92vw);
+}
+.help-topics {
+  margin-top: 18px;
+}
+.help-topics details + details {
+  border-top: 1px solid var(--line);
+}
+.help-topics summary {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  padding: 14px 6px;
+  gap: 12px;
+  border-radius: 8px;
+  font-weight: 500;
+}
+.help-topics summary:hover {
+  background: var(--wash);
+}
+.help-topics summary > svg {
+  color: var(--subtle);
+  font-size: 1.3em;
+}
+.help-topics summary svg:last-child {
+  margin-left: auto;
+  font-size: 1em;
+}
+.help-topics [open] summary svg:last-child {
+  transform: rotate(90deg);
+}
+.help-topics details > div {
+  padding-inline: 6px;
+}
+.help-topics p {
+  color: var(--subtle);
+  margin: 0 0 14px;
+}
+.help-topics h3 {
+  margin: 6px 0;
+  font-size: var(--sub-size);
 }

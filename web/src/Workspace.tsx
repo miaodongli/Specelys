@@ -13,7 +13,6 @@ import {
   PencilSimple,
   HardDrives,
   HouseSimple,
-  WarningCircle,
   TerminalWindow,
   X,
 } from '@phosphor-icons/react'
@@ -49,7 +48,8 @@ export function ProjectDialog({
     try {
       const next = folder && target ? await createFolder(target, folder) : await folders(target)
       update(next)
-      type(next.displayPath)
+      // The first location list may finish after a pasted project path.
+      type((old) => (!target && !folder && !location && old.trim() ? old : next.displayPath))
       setName(null)
     } catch (e) {
       fail(e instanceof Error ? e.message : '无法打开这个目录。')
@@ -98,7 +98,7 @@ export function ProjectDialog({
                 fail('')
               }}
               onFocus={(e) => e.target.select()}
-              placeholder="粘贴 Windows 或 Ubuntu 路径"
+              placeholder={location?.labels.prompt ?? '粘贴本机文件夹路径'}
             />
             <button className="outline" disabled={!path.trim() || !!busy}>
               转到
@@ -217,8 +217,8 @@ export function ProjectDialog({
         ) : (
           <div className="computer-places">
             {!!drives.length && (
-              <section aria-label="Windows 磁盘">
-                <h3>Windows 磁盘</h3>
+              <section aria-label={location?.labels.drives}>
+                <h3>{location?.labels.drives}</h3>
                 <div className="drive-grid">
                   {drives.map((d) => (
                     <button
@@ -233,8 +233,8 @@ export function ProjectDialog({
                 </div>
               </section>
             )}
-            <section aria-label="Ubuntu 位置">
-              <h3>Ubuntu 位置</h3>
+            <section aria-label={location?.labels.places}>
+              <h3>{location?.labels.places}</h3>
               {places.map((p) => (
                 <button
                   key={p.kind}
@@ -264,13 +264,6 @@ export function ProjectDialog({
           </div>
         )}
         {error && <div role="alert">{error}</div>}
-        <div className="privacy">
-          <WarningCircle />
-          <div>
-            <b>科研原件由本机插件处理。</b> Shell
-            可读写普通代码和文档。消息和命令输出会发给云端模型，请勿在其中放入原始读数或密钥。
-          </div>
-        </div>
         <div className="setting-actions project-actions">
           <button className="text" disabled={busy === 'save' || busy === 'create'} onClick={close}>
             取消

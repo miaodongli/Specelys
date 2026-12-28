@@ -1,0 +1,3581 @@
+{
+  "initialize": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "id",
+      "method",
+      "params"
+    ],
+    "required": [
+      "id",
+      "method",
+      "params"
+    ]
+  },
+  "initialize id": {
+    "direction": "send",
+    "type": "integer|string",
+    "limits": [
+      "format=int64"
+    ]
+  },
+  "initialize method": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "initialize"
+    ]
+  },
+  "initialize params": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "capabilities",
+      "clientInfo"
+    ],
+    "required": [
+      "clientInfo"
+    ]
+  },
+  "initialize params capabilities": {
+    "direction": "send",
+    "type": "null|object",
+    "keys": [
+      "experimentalApi",
+      "explicitGatewayOauth",
+      "extensions",
+      "mcpServerOpenaiFormElicitation",
+      "optOutNotificationMethods",
+      "requestAttestation",
+      "requiredHumanApproval"
+    ]
+  },
+  "initialize params capabilities.experimentalApi": {
+    "direction": "send",
+    "type": "boolean"
+  },
+  "initialize params clientInfo": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "name",
+      "title",
+      "version"
+    ],
+    "required": [
+      "name",
+      "version"
+    ]
+  },
+  "initialize params clientInfo.name": {
+    "direction": "send",
+    "type": "string"
+  },
+  "initialize params clientInfo.title": {
+    "direction": "send",
+    "type": "null|string"
+  },
+  "initialize params clientInfo.version": {
+    "direction": "send",
+    "type": "string"
+  },
+  "initialize result": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "codexHome",
+      "platformFamily",
+      "platformOs",
+      "userAgent"
+    ],
+    "required": [
+      "codexHome",
+      "platformFamily",
+      "platformOs",
+      "userAgent"
+    ]
+  },
+  "thread/start": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "id",
+      "method",
+      "params"
+    ],
+    "required": [
+      "id",
+      "method",
+      "params"
+    ]
+  },
+  "thread/start id": {
+    "direction": "send",
+    "type": "integer|string",
+    "limits": [
+      "format=int64"
+    ]
+  },
+  "thread/start method": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "thread/start"
+    ]
+  },
+  "thread/start params": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "allowProviderModelFallback",
+      "approvalPolicy",
+      "approvalsReviewer",
+      "baseInstructions",
+      "config",
+      "cwd",
+      "daybreakEnabled",
+      "daybreakProgramPropagationEnrolled",
+      "developerInstructions",
+      "dynamicTools",
+      "environments",
+      "ephemeral",
+      "experimentalRawEvents",
+      "historyMode",
+      "isolatedDynamicTools",
+      "mockExperimentalField",
+      "model",
+      "modelProvider",
+      "multiAgentMode",
+      "permissions",
+      "personality",
+      "projectId",
+      "runtimeWorkspaceRoots",
+      "sandbox",
+      "selectedCapabilityRoots",
+      "serviceName",
+      "serviceTier",
+      "sessionStartSource",
+      "threadSource",
+      "useSearchMcp"
+    ]
+  },
+  "thread/start params cwd": {
+    "direction": "send",
+    "type": "null|string"
+  },
+  "thread/start params developerInstructions": {
+    "direction": "send",
+    "type": "null|string"
+  },
+  "thread/start params dynamicTools": {
+    "direction": "send",
+    "type": "array|null",
+    "experimental": true
+  },
+  "thread/start params dynamicTools.[]": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "deferLoading",
+      "description",
+      "inputSchema",
+      "name",
+      "outputSchema",
+      "tools",
+      "type"
+    ],
+    "required": [
+      "description",
+      "inputSchema",
+      "name",
+      "tools",
+      "type"
+    ],
+    "experimental": true
+  },
+  "thread/start params dynamicTools.[].@function": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "deferLoading",
+      "description",
+      "inputSchema",
+      "name",
+      "outputSchema",
+      "type"
+    ],
+    "required": [
+      "description",
+      "inputSchema",
+      "name",
+      "type"
+    ],
+    "experimental": true
+  },
+  "thread/start params dynamicTools.[].@function.description": {
+    "direction": "send",
+    "type": "string",
+    "experimental": true
+  },
+  "thread/start params dynamicTools.[].@function.inputSchema": {
+    "direction": "send",
+    "type": "any",
+    "experimental": true
+  },
+  "thread/start params dynamicTools.[].@function.name": {
+    "direction": "send",
+    "type": "string",
+    "experimental": true
+  },
+  "thread/start params dynamicTools.[].@function.type": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "function"
+    ],
+    "experimental": true
+  },
+  "thread/start params ephemeral": {
+    "direction": "send",
+    "type": "boolean|null"
+  },
+  "thread/start params model": {
+    "direction": "send",
+    "type": "null|string"
+  },
+  "thread/start params modelProvider": {
+    "direction": "send",
+    "type": "null|string"
+  },
+  "thread/start result": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "activePermissionProfile",
+      "approvalPolicy",
+      "approvalsReviewer",
+      "cwd",
+      "disabledPluginIds",
+      "instructionSources",
+      "isolatedDynamicTools",
+      "model",
+      "modelProvider",
+      "multiAgentMode",
+      "reasoningEffort",
+      "runtimeWorkspaceRoots",
+      "sandbox",
+      "serviceTier",
+      "thread"
+    ],
+    "required": [
+      "approvalPolicy",
+      "approvalsReviewer",
+      "cwd",
+      "model",
+      "modelProvider",
+      "sandbox",
+      "thread"
+    ]
+  },
+  "thread/start result cwd": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "thread/start result model": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "thread/start result modelProvider": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "thread/start result sandbox": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "excludeSlashTmp",
+      "excludeTmpdirEnvVar",
+      "networkAccess",
+      "type",
+      "writableRoots"
+    ],
+    "required": [
+      "type"
+    ]
+  },
+  "thread/start result sandbox.@workspaceWrite": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "excludeSlashTmp",
+      "excludeTmpdirEnvVar",
+      "networkAccess",
+      "type",
+      "writableRoots"
+    ],
+    "required": [
+      "type"
+    ]
+  },
+  "thread/start result sandbox.@workspaceWrite.networkAccess": {
+    "direction": "receive",
+    "type": "boolean"
+  },
+  "thread/start result sandbox.@workspaceWrite.type": {
+    "direction": "receive",
+    "type": "string",
+    "enum": [
+      "workspaceWrite"
+    ]
+  },
+  "thread/start result thread": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "agentNickname",
+      "agentRole",
+      "attachedToThreadId",
+      "canAcceptDirectInput",
+      "cliVersion",
+      "createdAt",
+      "cwd",
+      "daybreakEnabled",
+      "daybreakProgramPropagationEnrolled",
+      "environments",
+      "ephemeral",
+      "extra",
+      "forkedFromId",
+      "gitInfo",
+      "historyMode",
+      "id",
+      "model",
+      "modelProvider",
+      "name",
+      "originator",
+      "parentThreadId",
+      "path",
+      "preview",
+      "projectId",
+      "reasoningEffort",
+      "recencyAt",
+      "section",
+      "sectionEnteredAt",
+      "sessionId",
+      "source",
+      "status",
+      "threadSource",
+      "turns",
+      "updatedAt"
+    ],
+    "required": [
+      "cliVersion",
+      "createdAt",
+      "cwd",
+      "ephemeral",
+      "id",
+      "modelProvider",
+      "preview",
+      "projectId",
+      "sessionId",
+      "source",
+      "status",
+      "turns",
+      "updatedAt"
+    ]
+  },
+  "thread/start result thread.id": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "thread/compact/start": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "id",
+      "method",
+      "params"
+    ],
+    "required": [
+      "id",
+      "method",
+      "params"
+    ]
+  },
+  "thread/compact/start id": {
+    "direction": "send",
+    "type": "integer|string",
+    "limits": [
+      "format=int64"
+    ]
+  },
+  "thread/compact/start method": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "thread/compact/start"
+    ]
+  },
+  "thread/compact/start params": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "threadId"
+    ],
+    "required": [
+      "threadId"
+    ]
+  },
+  "thread/compact/start params threadId": {
+    "direction": "send",
+    "type": "string"
+  },
+  "thread/compact/start result": {
+    "direction": "receive",
+    "type": "object"
+  },
+  "thread/inject_items": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "id",
+      "method",
+      "params"
+    ],
+    "required": [
+      "id",
+      "method",
+      "params"
+    ]
+  },
+  "thread/inject_items id": {
+    "direction": "send",
+    "type": "integer|string",
+    "limits": [
+      "format=int64"
+    ]
+  },
+  "thread/inject_items method": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "thread/inject_items"
+    ]
+  },
+  "thread/inject_items params": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "items",
+      "threadId"
+    ],
+    "required": [
+      "items",
+      "threadId"
+    ]
+  },
+  "thread/inject_items params items": {
+    "direction": "send",
+    "type": "array"
+  },
+  "thread/inject_items params items.[]": {
+    "direction": "send",
+    "type": "any"
+  },
+  "thread/inject_items params threadId": {
+    "direction": "send",
+    "type": "string"
+  },
+  "thread/inject_items result": {
+    "direction": "receive",
+    "type": "object"
+  },
+  "turn/start": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "id",
+      "method",
+      "params"
+    ],
+    "required": [
+      "id",
+      "method",
+      "params"
+    ]
+  },
+  "turn/start id": {
+    "direction": "send",
+    "type": "integer|string",
+    "limits": [
+      "format=int64"
+    ]
+  },
+  "turn/start method": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "turn/start"
+    ]
+  },
+  "turn/start params": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "additionalContext",
+      "approvalPolicy",
+      "approvalsReviewer",
+      "clientUserMessageId",
+      "collaborationMode",
+      "cwd",
+      "cyberAccessProgram",
+      "disabledPluginIds",
+      "effort",
+      "environments",
+      "input",
+      "model",
+      "multiAgentMode",
+      "outputSchema",
+      "parentTurnId",
+      "permissions",
+      "personality",
+      "responsesapiClientMetadata",
+      "responsesapiClientMetadataPatch",
+      "rootTurnId",
+      "runtimeWorkspaceRoots",
+      "sandboxPolicy",
+      "serviceTier",
+      "serviceTierForTurn",
+      "summary",
+      "threadId",
+      "toolOutput",
+      "turnTrigger"
+    ],
+    "required": [
+      "input",
+      "threadId"
+    ]
+  },
+  "turn/start params collaborationMode": {
+    "direction": "send",
+    "type": "null|object",
+    "keys": [
+      "mode",
+      "settings"
+    ],
+    "required": [
+      "mode",
+      "settings"
+    ],
+    "experimental": true
+  },
+  "turn/start params collaborationMode.mode": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "default",
+      "plan"
+    ],
+    "experimental": true
+  },
+  "turn/start params collaborationMode.settings": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "developer_instructions",
+      "model",
+      "reasoning_effort"
+    ],
+    "required": [
+      "model"
+    ],
+    "experimental": true
+  },
+  "turn/start params collaborationMode.settings.developer_instructions": {
+    "direction": "send",
+    "type": "null|string",
+    "experimental": true
+  },
+  "turn/start params collaborationMode.settings.model": {
+    "direction": "send",
+    "type": "string",
+    "experimental": true
+  },
+  "turn/start params collaborationMode.settings.reasoning_effort": {
+    "direction": "send",
+    "type": "null|string",
+    "limits": [
+      "minLength=1"
+    ],
+    "experimental": true
+  },
+  "turn/start params effort": {
+    "direction": "send",
+    "type": "null|string",
+    "limits": [
+      "minLength=1"
+    ]
+  },
+  "turn/start params input": {
+    "direction": "send",
+    "type": "array"
+  },
+  "turn/start params input.[]": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "detail",
+      "fileId",
+      "name",
+      "path",
+      "text",
+      "text_elements",
+      "type",
+      "url"
+    ],
+    "required": [
+      "fileId",
+      "name",
+      "path",
+      "text",
+      "type",
+      "url"
+    ]
+  },
+  "turn/start params input.[].@text": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "text",
+      "text_elements",
+      "type"
+    ],
+    "required": [
+      "text",
+      "type"
+    ]
+  },
+  "turn/start params input.[].@text.text": {
+    "direction": "send",
+    "type": "string"
+  },
+  "turn/start params input.[].@text.type": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "text"
+    ]
+  },
+  "turn/start params threadId": {
+    "direction": "send",
+    "type": "string"
+  },
+  "turn/start result": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "turn"
+    ],
+    "required": [
+      "turn"
+    ]
+  },
+  "turn/start result turn": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "clientTurnId",
+      "completedAt",
+      "durationMs",
+      "error",
+      "id",
+      "items",
+      "itemsView",
+      "rootTurnId",
+      "startedAt",
+      "status"
+    ],
+    "required": [
+      "id",
+      "items",
+      "status"
+    ]
+  },
+  "turn/start result turn.id": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "turn/steer": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "id",
+      "method",
+      "params"
+    ],
+    "required": [
+      "id",
+      "method",
+      "params"
+    ]
+  },
+  "turn/steer id": {
+    "direction": "send",
+    "type": "integer|string",
+    "limits": [
+      "format=int64"
+    ]
+  },
+  "turn/steer method": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "turn/steer"
+    ]
+  },
+  "turn/steer params": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "additionalContext",
+      "clientUserMessageId",
+      "expectedTurnId",
+      "input",
+      "responsesapiClientMetadata",
+      "responsesapiClientMetadataPatch",
+      "threadId"
+    ],
+    "required": [
+      "expectedTurnId",
+      "input",
+      "threadId"
+    ]
+  },
+  "turn/steer params expectedTurnId": {
+    "direction": "send",
+    "type": "string"
+  },
+  "turn/steer params input": {
+    "direction": "send",
+    "type": "array"
+  },
+  "turn/steer params input.[]": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "detail",
+      "fileId",
+      "name",
+      "path",
+      "text",
+      "text_elements",
+      "type",
+      "url"
+    ],
+    "required": [
+      "fileId",
+      "name",
+      "path",
+      "text",
+      "type",
+      "url"
+    ]
+  },
+  "turn/steer params input.[].@text": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "text",
+      "text_elements",
+      "type"
+    ],
+    "required": [
+      "text",
+      "type"
+    ]
+  },
+  "turn/steer params input.[].@text.text": {
+    "direction": "send",
+    "type": "string"
+  },
+  "turn/steer params input.[].@text.type": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "text"
+    ]
+  },
+  "turn/steer params threadId": {
+    "direction": "send",
+    "type": "string"
+  },
+  "turn/steer result": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "turnId"
+    ],
+    "required": [
+      "turnId"
+    ]
+  },
+  "turn/steer result turnId": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "turn/interrupt": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "id",
+      "method",
+      "params"
+    ],
+    "required": [
+      "id",
+      "method",
+      "params"
+    ]
+  },
+  "turn/interrupt id": {
+    "direction": "send",
+    "type": "integer|string",
+    "limits": [
+      "format=int64"
+    ]
+  },
+  "turn/interrupt method": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "turn/interrupt"
+    ]
+  },
+  "turn/interrupt params": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "threadId",
+      "turnId"
+    ],
+    "required": [
+      "threadId",
+      "turnId"
+    ]
+  },
+  "turn/interrupt params threadId": {
+    "direction": "send",
+    "type": "string"
+  },
+  "turn/interrupt params turnId": {
+    "direction": "send",
+    "type": "string"
+  },
+  "turn/interrupt result": {
+    "direction": "receive",
+    "type": "object"
+  },
+  "model/list": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "id",
+      "method",
+      "params"
+    ],
+    "required": [
+      "id",
+      "method",
+      "params"
+    ]
+  },
+  "model/list id": {
+    "direction": "send",
+    "type": "integer|string",
+    "limits": [
+      "format=int64"
+    ]
+  },
+  "model/list method": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "model/list"
+    ]
+  },
+  "model/list params": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "cursor",
+      "includeHidden",
+      "limit",
+      "modelProvider"
+    ]
+  },
+  "model/list params cursor": {
+    "direction": "send",
+    "type": "null|string"
+  },
+  "model/list params includeHidden": {
+    "direction": "send",
+    "type": "boolean|null"
+  },
+  "model/list params limit": {
+    "direction": "send",
+    "type": "integer|null",
+    "limits": [
+      "format=uint32",
+      "minimum=0"
+    ]
+  },
+  "model/list result": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "data",
+      "nextCursor"
+    ],
+    "required": [
+      "data"
+    ]
+  },
+  "model/list result data": {
+    "direction": "receive",
+    "type": "array"
+  },
+  "model/list result data.[]": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "additionalSpeedTiers",
+      "availabilityNux",
+      "availableAccessPrograms",
+      "defaultReasoningEffort",
+      "defaultServiceTier",
+      "description",
+      "displayName",
+      "hidden",
+      "id",
+      "inputModalities",
+      "isDefault",
+      "model",
+      "modelSpecialty",
+      "multiAgentVersion",
+      "serviceTiers",
+      "supportedReasoningEfforts",
+      "supportsPersonality",
+      "upgrade",
+      "upgradeInfo"
+    ],
+    "required": [
+      "defaultReasoningEffort",
+      "description",
+      "displayName",
+      "hidden",
+      "id",
+      "isDefault",
+      "model",
+      "supportedReasoningEfforts"
+    ]
+  },
+  "model/list result data.[].defaultReasoningEffort": {
+    "direction": "receive",
+    "type": "string",
+    "limits": [
+      "minLength=1"
+    ]
+  },
+  "model/list result data.[].displayName": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "model/list result data.[].hidden": {
+    "direction": "receive",
+    "type": "boolean"
+  },
+  "model/list result data.[].id": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "model/list result data.[].isDefault": {
+    "direction": "receive",
+    "type": "boolean"
+  },
+  "model/list result data.[].model": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "model/list result data.[].supportedReasoningEfforts": {
+    "direction": "receive",
+    "type": "array"
+  },
+  "model/list result data.[].supportedReasoningEfforts.[]": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "description",
+      "reasoningEffort"
+    ],
+    "required": [
+      "description",
+      "reasoningEffort"
+    ]
+  },
+  "model/list result data.[].supportedReasoningEfforts.[].reasoningEffort": {
+    "direction": "receive",
+    "type": "string",
+    "limits": [
+      "minLength=1"
+    ]
+  },
+  "model/list result nextCursor": {
+    "direction": "receive",
+    "type": "null|string"
+  },
+  "config/read": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "id",
+      "method",
+      "params"
+    ],
+    "required": [
+      "id",
+      "method",
+      "params"
+    ]
+  },
+  "config/read id": {
+    "direction": "send",
+    "type": "integer|string",
+    "limits": [
+      "format=int64"
+    ]
+  },
+  "config/read method": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "config/read"
+    ]
+  },
+  "config/read params": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "cwd",
+      "excludeOrigins",
+      "includeLayers"
+    ]
+  },
+  "config/read params includeLayers": {
+    "direction": "send",
+    "type": "boolean"
+  },
+  "config/read result": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "config",
+      "layers",
+      "origins"
+    ],
+    "required": [
+      "config",
+      "origins"
+    ]
+  },
+  "config/read result config": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "analytics",
+      "approval_policy",
+      "approvals_reviewer",
+      "apps",
+      "browser_use",
+      "compact_prompt",
+      "computer_use",
+      "desktop",
+      "developer_instructions",
+      "forced_chatgpt_workspace_id",
+      "forced_login_method",
+      "instructions",
+      "model",
+      "model_auto_compact_token_limit",
+      "model_auto_compact_token_limit_scope",
+      "model_context_window",
+      "model_provider",
+      "model_reasoning_effort",
+      "model_reasoning_summary",
+      "model_verbosity",
+      "review_model",
+      "sandbox_mode",
+      "sandbox_workspace_write",
+      "service_tier",
+      "tools",
+      "web_search"
+    ],
+    "limits": [
+      "additionalProperties=true"
+    ]
+  },
+  "config/read result config.approval_policy": {
+    "direction": "receive",
+    "type": "null|object|string",
+    "enum": [
+      "never",
+      "on-request",
+      "untrusted"
+    ],
+    "keys": [
+      "granular"
+    ],
+    "required": [
+      "granular"
+    ],
+    "limits": [
+      "additionalProperties=false"
+    ]
+  },
+  "config/read result config.forced_login_method": {
+    "direction": "receive",
+    "type": "null|string",
+    "enum": [
+      "api",
+      "chatgpt"
+    ]
+  },
+  "account/read": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "id",
+      "method",
+      "params"
+    ],
+    "required": [
+      "id",
+      "method",
+      "params"
+    ]
+  },
+  "account/read id": {
+    "direction": "send",
+    "type": "integer|string",
+    "limits": [
+      "format=int64"
+    ]
+  },
+  "account/read method": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "account/read"
+    ]
+  },
+  "account/read params": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "refreshToken"
+    ]
+  },
+  "account/read params refreshToken": {
+    "direction": "send",
+    "type": "boolean"
+  },
+  "account/read result": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "account",
+      "requiresOpenaiAuth",
+      "userId",
+      "workspaceRouting"
+    ],
+    "required": [
+      "requiresOpenaiAuth"
+    ]
+  },
+  "account/read result account": {
+    "direction": "receive",
+    "type": "null|object",
+    "keys": [
+      "email",
+      "planType",
+      "type",
+      "usesCodexManagedCredentials",
+      "workspaceName"
+    ],
+    "required": [
+      "email",
+      "planType",
+      "type"
+    ]
+  },
+  "account/read result account.@chatgpt": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "email",
+      "planType",
+      "type",
+      "workspaceName"
+    ],
+    "required": [
+      "email",
+      "planType",
+      "type"
+    ]
+  },
+  "account/read result account.@chatgpt.type": {
+    "direction": "receive",
+    "type": "string",
+    "enum": [
+      "chatgpt"
+    ]
+  },
+  "account/login/start": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "id",
+      "method",
+      "params"
+    ],
+    "required": [
+      "id",
+      "method",
+      "params"
+    ]
+  },
+  "account/login/start id": {
+    "direction": "send",
+    "type": "integer|string",
+    "limits": [
+      "format=int64"
+    ]
+  },
+  "account/login/start method": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "account/login/start"
+    ]
+  },
+  "account/login/start params": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "accessKeyId",
+      "accessToken",
+      "apiKey",
+      "appBrand",
+      "chatgptAccountId",
+      "chatgptPlanType",
+      "codexStreamlinedLogin",
+      "providerId",
+      "region",
+      "secretAccessKey",
+      "sessionToken",
+      "type",
+      "useHostedLoginSuccessPage"
+    ],
+    "required": [
+      "accessKeyId",
+      "accessToken",
+      "apiKey",
+      "chatgptAccountId",
+      "region",
+      "secretAccessKey",
+      "type"
+    ]
+  },
+  "account/login/start params @apiKey": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "apiKey",
+      "type"
+    ],
+    "required": [
+      "apiKey",
+      "type"
+    ]
+  },
+  "account/login/start params @apiKey.apiKey": {
+    "direction": "send",
+    "type": "string"
+  },
+  "account/login/start params @apiKey.type": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "apiKey"
+    ]
+  },
+  "account/login/start params @chatgpt": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "appBrand",
+      "codexStreamlinedLogin",
+      "type",
+      "useHostedLoginSuccessPage"
+    ],
+    "required": [
+      "type"
+    ]
+  },
+  "account/login/start params @chatgpt.type": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "chatgpt"
+    ]
+  },
+  "account/login/start params @chatgptDeviceCode": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "type"
+    ],
+    "required": [
+      "type"
+    ]
+  },
+  "account/login/start params @chatgptDeviceCode.type": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "chatgptDeviceCode"
+    ]
+  },
+  "account/login/start result": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "authUrl",
+      "loginId",
+      "type",
+      "userCode",
+      "verificationUrl"
+    ],
+    "required": [
+      "authUrl",
+      "loginId",
+      "type",
+      "userCode",
+      "verificationUrl"
+    ]
+  },
+  "account/login/start result @chatgpt": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "authUrl",
+      "loginId",
+      "type"
+    ],
+    "required": [
+      "authUrl",
+      "loginId",
+      "type"
+    ]
+  },
+  "account/login/start result @chatgpt.authUrl": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "account/login/start result @chatgpt.loginId": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "account/login/start result @chatgpt.type": {
+    "direction": "receive",
+    "type": "string",
+    "enum": [
+      "chatgpt"
+    ]
+  },
+  "account/login/start result @chatgptDeviceCode": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "loginId",
+      "type",
+      "userCode",
+      "verificationUrl"
+    ],
+    "required": [
+      "loginId",
+      "type",
+      "userCode",
+      "verificationUrl"
+    ]
+  },
+  "account/login/start result @chatgptDeviceCode.loginId": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "account/login/start result @chatgptDeviceCode.type": {
+    "direction": "receive",
+    "type": "string",
+    "enum": [
+      "chatgptDeviceCode"
+    ]
+  },
+  "account/login/start result @chatgptDeviceCode.userCode": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "account/login/start result @chatgptDeviceCode.verificationUrl": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "account/login/cancel": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "id",
+      "method",
+      "params"
+    ],
+    "required": [
+      "id",
+      "method",
+      "params"
+    ]
+  },
+  "account/login/cancel id": {
+    "direction": "send",
+    "type": "integer|string",
+    "limits": [
+      "format=int64"
+    ]
+  },
+  "account/login/cancel method": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "account/login/cancel"
+    ]
+  },
+  "account/login/cancel params": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "loginId"
+    ],
+    "required": [
+      "loginId"
+    ]
+  },
+  "account/login/cancel params loginId": {
+    "direction": "send",
+    "type": "string"
+  },
+  "account/login/cancel result": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "status"
+    ],
+    "required": [
+      "status"
+    ]
+  },
+  "account/logout": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "id",
+      "method",
+      "params"
+    ],
+    "required": [
+      "id",
+      "method"
+    ]
+  },
+  "account/logout id": {
+    "direction": "send",
+    "type": "integer|string",
+    "limits": [
+      "format=int64"
+    ]
+  },
+  "account/logout method": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "account/logout"
+    ]
+  },
+  "account/logout params": {
+    "direction": "send",
+    "type": "null"
+  },
+  "account/logout result": {
+    "direction": "receive",
+    "type": "object"
+  },
+  "initialized": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "method"
+    ],
+    "required": [
+      "method"
+    ]
+  },
+  "initialized method": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "initialized"
+    ]
+  },
+  "turn/started": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "method",
+      "params"
+    ],
+    "required": [
+      "method",
+      "params"
+    ]
+  },
+  "turn/started method": {
+    "direction": "receive",
+    "type": "string",
+    "enum": [
+      "turn/started"
+    ]
+  },
+  "turn/started params": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "threadId",
+      "turn"
+    ],
+    "required": [
+      "threadId",
+      "turn"
+    ]
+  },
+  "turn/started params threadId": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "turn/started params turn": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "clientTurnId",
+      "completedAt",
+      "durationMs",
+      "error",
+      "id",
+      "items",
+      "itemsView",
+      "rootTurnId",
+      "startedAt",
+      "status"
+    ],
+    "required": [
+      "id",
+      "items",
+      "status"
+    ]
+  },
+  "turn/started params turn.id": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "thread/tokenUsage/updated": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "method",
+      "params"
+    ],
+    "required": [
+      "method",
+      "params"
+    ]
+  },
+  "thread/tokenUsage/updated method": {
+    "direction": "receive",
+    "type": "string",
+    "enum": [
+      "thread/tokenUsage/updated"
+    ]
+  },
+  "thread/tokenUsage/updated params": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "threadId",
+      "tokenUsage",
+      "turnId"
+    ],
+    "required": [
+      "threadId",
+      "tokenUsage",
+      "turnId"
+    ]
+  },
+  "thread/tokenUsage/updated params threadId": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "thread/tokenUsage/updated params tokenUsage": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "last",
+      "modelContextWindow",
+      "total"
+    ],
+    "required": [
+      "last",
+      "total"
+    ]
+  },
+  "thread/tokenUsage/updated params tokenUsage.last": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "cacheWriteInputTokens",
+      "cachedInputTokens",
+      "inputTokens",
+      "outputTokens",
+      "reasoningOutputTokens",
+      "totalTokens"
+    ],
+    "required": [
+      "cachedInputTokens",
+      "inputTokens",
+      "outputTokens",
+      "reasoningOutputTokens",
+      "totalTokens"
+    ]
+  },
+  "thread/tokenUsage/updated params tokenUsage.last.cachedInputTokens": {
+    "direction": "receive",
+    "type": "integer",
+    "limits": [
+      "format=int64"
+    ]
+  },
+  "thread/tokenUsage/updated params tokenUsage.last.inputTokens": {
+    "direction": "receive",
+    "type": "integer",
+    "limits": [
+      "format=int64"
+    ]
+  },
+  "thread/tokenUsage/updated params tokenUsage.last.outputTokens": {
+    "direction": "receive",
+    "type": "integer",
+    "limits": [
+      "format=int64"
+    ]
+  },
+  "thread/tokenUsage/updated params tokenUsage.last.totalTokens": {
+    "direction": "receive",
+    "type": "integer",
+    "limits": [
+      "format=int64"
+    ]
+  },
+  "thread/tokenUsage/updated params tokenUsage.total": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "cacheWriteInputTokens",
+      "cachedInputTokens",
+      "inputTokens",
+      "outputTokens",
+      "reasoningOutputTokens",
+      "totalTokens"
+    ],
+    "required": [
+      "cachedInputTokens",
+      "inputTokens",
+      "outputTokens",
+      "reasoningOutputTokens",
+      "totalTokens"
+    ]
+  },
+  "thread/tokenUsage/updated params tokenUsage.total.totalTokens": {
+    "direction": "receive",
+    "type": "integer",
+    "limits": [
+      "format=int64"
+    ]
+  },
+  "turn/completed": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "method",
+      "params"
+    ],
+    "required": [
+      "method",
+      "params"
+    ]
+  },
+  "turn/completed method": {
+    "direction": "receive",
+    "type": "string",
+    "enum": [
+      "turn/completed"
+    ]
+  },
+  "turn/completed params": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "threadId",
+      "turn"
+    ],
+    "required": [
+      "threadId",
+      "turn"
+    ]
+  },
+  "turn/completed params threadId": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "turn/completed params turn": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "clientTurnId",
+      "completedAt",
+      "durationMs",
+      "error",
+      "id",
+      "items",
+      "itemsView",
+      "rootTurnId",
+      "startedAt",
+      "status"
+    ],
+    "required": [
+      "id",
+      "items",
+      "status"
+    ]
+  },
+  "turn/completed params turn.error": {
+    "direction": "receive",
+    "type": "null|object",
+    "keys": [
+      "additionalDetails",
+      "codexErrorInfo",
+      "message",
+      "misalignment"
+    ],
+    "required": [
+      "message"
+    ]
+  },
+  "turn/completed params turn.error.message": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "turn/completed params turn.id": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "turn/completed params turn.status": {
+    "direction": "receive",
+    "type": "string",
+    "enum": [
+      "completed",
+      "failed",
+      "inProgress",
+      "interrupted"
+    ]
+  },
+  "item/started": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "method",
+      "params"
+    ],
+    "required": [
+      "method",
+      "params"
+    ]
+  },
+  "item/started method": {
+    "direction": "receive",
+    "type": "string",
+    "enum": [
+      "item/started"
+    ]
+  },
+  "item/started params": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "item",
+      "startedAtMs",
+      "threadId",
+      "turnId"
+    ],
+    "required": [
+      "item",
+      "startedAtMs",
+      "threadId",
+      "turnId"
+    ]
+  },
+  "item/started params item": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "action",
+      "agentPath",
+      "agentThreadId",
+      "agentsStates",
+      "aggregatedOutput",
+      "appContext",
+      "arguments",
+      "changes",
+      "clientId",
+      "command",
+      "commandActions",
+      "content",
+      "contentItems",
+      "cwd",
+      "delivery",
+      "durationMs",
+      "environmentId",
+      "error",
+      "exitCode",
+      "fileEnvironment",
+      "fileId",
+      "fragments",
+      "id",
+      "isSteer",
+      "kind",
+      "mcpAppResourceUri",
+      "mcpAppUi",
+      "memoryCitation",
+      "model",
+      "moderation",
+      "name",
+      "namespace",
+      "output",
+      "path",
+      "phase",
+      "pluginId",
+      "processId",
+      "prompt",
+      "query",
+      "questions",
+      "readOnlyHint",
+      "reasoningEffort",
+      "receiverThreadIds",
+      "result",
+      "results",
+      "review",
+      "scriptPath",
+      "senderThreadId",
+      "server",
+      "source",
+      "status",
+      "success",
+      "summary",
+      "text",
+      "tool",
+      "type"
+    ],
+    "required": [
+      "agentPath",
+      "agentThreadId",
+      "agentsStates",
+      "arguments",
+      "changes",
+      "command",
+      "commandActions",
+      "content",
+      "cwd",
+      "durationMs",
+      "fileId",
+      "fragments",
+      "id",
+      "kind",
+      "name",
+      "output",
+      "path",
+      "query",
+      "receiverThreadIds",
+      "result",
+      "review",
+      "senderThreadId",
+      "server",
+      "status",
+      "text",
+      "tool",
+      "type"
+    ]
+  },
+  "item/started params item.@commandExecution": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "aggregatedOutput",
+      "command",
+      "commandActions",
+      "cwd",
+      "durationMs",
+      "exitCode",
+      "id",
+      "pluginId",
+      "processId",
+      "scriptPath",
+      "source",
+      "status",
+      "type"
+    ],
+    "required": [
+      "command",
+      "commandActions",
+      "cwd",
+      "id",
+      "status",
+      "type"
+    ]
+  },
+  "item/started params item.@commandExecution.type": {
+    "direction": "receive",
+    "type": "string",
+    "enum": [
+      "commandExecution"
+    ]
+  },
+  "item/started params item.@contextCompaction": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "id",
+      "type"
+    ],
+    "required": [
+      "id",
+      "type"
+    ]
+  },
+  "item/started params item.@contextCompaction.type": {
+    "direction": "receive",
+    "type": "string",
+    "enum": [
+      "contextCompaction"
+    ]
+  },
+  "item/started params item.@fileChange": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "changes",
+      "id",
+      "status",
+      "type"
+    ],
+    "required": [
+      "changes",
+      "id",
+      "status",
+      "type"
+    ]
+  },
+  "item/started params item.@fileChange.type": {
+    "direction": "receive",
+    "type": "string",
+    "enum": [
+      "fileChange"
+    ]
+  },
+  "item/started params item.@reasoning": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "content",
+      "id",
+      "summary",
+      "type"
+    ],
+    "required": [
+      "id",
+      "type"
+    ]
+  },
+  "item/started params item.@reasoning.type": {
+    "direction": "receive",
+    "type": "string",
+    "enum": [
+      "reasoning"
+    ]
+  },
+  "item/started params item.@webSearch": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "action",
+      "id",
+      "query",
+      "results",
+      "type"
+    ],
+    "required": [
+      "id",
+      "query",
+      "type"
+    ]
+  },
+  "item/started params item.@webSearch.type": {
+    "direction": "receive",
+    "type": "string",
+    "enum": [
+      "webSearch"
+    ]
+  },
+  "item/started params threadId": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "item/started params turnId": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "item/completed": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "method",
+      "params"
+    ],
+    "required": [
+      "method",
+      "params"
+    ]
+  },
+  "item/completed method": {
+    "direction": "receive",
+    "type": "string",
+    "enum": [
+      "item/completed"
+    ]
+  },
+  "item/completed params": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "completedAtMs",
+      "contentTokenCount",
+      "item",
+      "threadId",
+      "turnId"
+    ],
+    "required": [
+      "completedAtMs",
+      "item",
+      "threadId",
+      "turnId"
+    ]
+  },
+  "item/completed params item": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "action",
+      "agentPath",
+      "agentThreadId",
+      "agentsStates",
+      "aggregatedOutput",
+      "appContext",
+      "arguments",
+      "changes",
+      "clientId",
+      "command",
+      "commandActions",
+      "content",
+      "contentItems",
+      "cwd",
+      "delivery",
+      "durationMs",
+      "environmentId",
+      "error",
+      "exitCode",
+      "fileEnvironment",
+      "fileId",
+      "fragments",
+      "id",
+      "isSteer",
+      "kind",
+      "mcpAppResourceUri",
+      "mcpAppUi",
+      "memoryCitation",
+      "model",
+      "moderation",
+      "name",
+      "namespace",
+      "output",
+      "path",
+      "phase",
+      "pluginId",
+      "processId",
+      "prompt",
+      "query",
+      "questions",
+      "readOnlyHint",
+      "reasoningEffort",
+      "receiverThreadIds",
+      "result",
+      "results",
+      "review",
+      "scriptPath",
+      "senderThreadId",
+      "server",
+      "source",
+      "status",
+      "success",
+      "summary",
+      "text",
+      "tool",
+      "type"
+    ],
+    "required": [
+      "agentPath",
+      "agentThreadId",
+      "agentsStates",
+      "arguments",
+      "changes",
+      "command",
+      "commandActions",
+      "content",
+      "cwd",
+      "durationMs",
+      "fileId",
+      "fragments",
+      "id",
+      "kind",
+      "name",
+      "output",
+      "path",
+      "query",
+      "receiverThreadIds",
+      "result",
+      "review",
+      "senderThreadId",
+      "server",
+      "status",
+      "text",
+      "tool",
+      "type"
+    ]
+  },
+  "item/completed params item.@agentMessage": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "delivery",
+      "fileEnvironment",
+      "id",
+      "memoryCitation",
+      "moderation",
+      "phase",
+      "questions",
+      "text",
+      "type"
+    ],
+    "required": [
+      "id",
+      "text",
+      "type"
+    ]
+  },
+  "item/completed params item.@agentMessage.phase": {
+    "direction": "receive",
+    "type": "null|string",
+    "enum": [
+      "commentary",
+      "final_answer",
+      "partial_answer"
+    ]
+  },
+  "item/completed params item.@agentMessage.text": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "item/completed params item.@agentMessage.type": {
+    "direction": "receive",
+    "type": "string",
+    "enum": [
+      "agentMessage"
+    ]
+  },
+  "item/completed params item.@commandExecution": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "aggregatedOutput",
+      "command",
+      "commandActions",
+      "cwd",
+      "durationMs",
+      "exitCode",
+      "id",
+      "pluginId",
+      "processId",
+      "scriptPath",
+      "source",
+      "status",
+      "type"
+    ],
+    "required": [
+      "command",
+      "commandActions",
+      "cwd",
+      "id",
+      "status",
+      "type"
+    ]
+  },
+  "item/completed params item.@commandExecution.aggregatedOutput": {
+    "direction": "receive",
+    "type": "null|string"
+  },
+  "item/completed params item.@commandExecution.command": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "item/completed params item.@commandExecution.exitCode": {
+    "direction": "receive",
+    "type": "integer|null",
+    "limits": [
+      "format=int32"
+    ]
+  },
+  "item/completed params item.@commandExecution.status": {
+    "direction": "receive",
+    "type": "string",
+    "enum": [
+      "completed",
+      "declined",
+      "failed",
+      "inProgress"
+    ]
+  },
+  "item/completed params item.@commandExecution.type": {
+    "direction": "receive",
+    "type": "string",
+    "enum": [
+      "commandExecution"
+    ]
+  },
+  "item/completed params item.@fileChange": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "changes",
+      "id",
+      "status",
+      "type"
+    ],
+    "required": [
+      "changes",
+      "id",
+      "status",
+      "type"
+    ]
+  },
+  "item/completed params item.@fileChange.type": {
+    "direction": "receive",
+    "type": "string",
+    "enum": [
+      "fileChange"
+    ]
+  },
+  "item/completed params item.@reasoning": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "content",
+      "id",
+      "summary",
+      "type"
+    ],
+    "required": [
+      "id",
+      "type"
+    ]
+  },
+  "item/completed params item.@reasoning.summary": {
+    "direction": "receive",
+    "type": "array"
+  },
+  "item/completed params item.@reasoning.summary.[]": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "item/completed params item.@reasoning.type": {
+    "direction": "receive",
+    "type": "string",
+    "enum": [
+      "reasoning"
+    ]
+  },
+  "item/completed params threadId": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "item/completed params turnId": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "item/agentMessage/delta": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "method",
+      "params"
+    ],
+    "required": [
+      "method",
+      "params"
+    ]
+  },
+  "item/agentMessage/delta method": {
+    "direction": "receive",
+    "type": "string",
+    "enum": [
+      "item/agentMessage/delta"
+    ]
+  },
+  "item/agentMessage/delta params": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "delta",
+      "itemId",
+      "threadId",
+      "turnId"
+    ],
+    "required": [
+      "delta",
+      "itemId",
+      "threadId",
+      "turnId"
+    ]
+  },
+  "item/agentMessage/delta params delta": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "item/agentMessage/delta params threadId": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "item/agentMessage/delta params turnId": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "item/reasoning/summaryTextDelta": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "method",
+      "params"
+    ],
+    "required": [
+      "method",
+      "params"
+    ]
+  },
+  "item/reasoning/summaryTextDelta method": {
+    "direction": "receive",
+    "type": "string",
+    "enum": [
+      "item/reasoning/summaryTextDelta"
+    ]
+  },
+  "item/reasoning/summaryTextDelta params": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "delta",
+      "itemId",
+      "summaryIndex",
+      "threadId",
+      "turnId"
+    ],
+    "required": [
+      "delta",
+      "itemId",
+      "summaryIndex",
+      "threadId",
+      "turnId"
+    ]
+  },
+  "item/reasoning/summaryTextDelta params delta": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "item/reasoning/summaryTextDelta params threadId": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "item/reasoning/summaryTextDelta params turnId": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "error": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "method",
+      "params"
+    ],
+    "required": [
+      "method",
+      "params"
+    ]
+  },
+  "error method": {
+    "direction": "receive",
+    "type": "string",
+    "enum": [
+      "error"
+    ]
+  },
+  "error params": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "error",
+      "threadId",
+      "turnId",
+      "willRetry"
+    ],
+    "required": [
+      "error",
+      "threadId",
+      "turnId",
+      "willRetry"
+    ]
+  },
+  "error params error": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "additionalDetails",
+      "codexErrorInfo",
+      "message",
+      "misalignment"
+    ],
+    "required": [
+      "message"
+    ]
+  },
+  "error params error.message": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "error params threadId": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "error params turnId": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "error params willRetry": {
+    "direction": "receive",
+    "type": "boolean"
+  },
+  "account/login/completed": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "method",
+      "params"
+    ],
+    "required": [
+      "method",
+      "params"
+    ]
+  },
+  "account/login/completed method": {
+    "direction": "receive",
+    "type": "string",
+    "enum": [
+      "account/login/completed"
+    ]
+  },
+  "account/login/completed params": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "error",
+      "loginId",
+      "onboardingEntrypoint",
+      "success"
+    ],
+    "required": [
+      "success"
+    ]
+  },
+  "account/login/completed params loginId": {
+    "direction": "receive",
+    "type": "null|string"
+  },
+  "account/login/completed params success": {
+    "direction": "receive",
+    "type": "boolean"
+  },
+  "item/tool/call": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "id",
+      "method",
+      "params"
+    ],
+    "required": [
+      "id",
+      "method",
+      "params"
+    ]
+  },
+  "item/tool/call id": {
+    "direction": "receive",
+    "type": "integer|string",
+    "limits": [
+      "format=int64"
+    ]
+  },
+  "item/tool/call method": {
+    "direction": "receive",
+    "type": "string",
+    "enum": [
+      "item/tool/call"
+    ]
+  },
+  "item/tool/call params": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "arguments",
+      "callId",
+      "namespace",
+      "supportedResultFormat",
+      "threadId",
+      "tool",
+      "turnId"
+    ],
+    "required": [
+      "arguments",
+      "callId",
+      "threadId",
+      "tool",
+      "turnId"
+    ]
+  },
+  "item/tool/call params arguments": {
+    "direction": "receive",
+    "type": "any"
+  },
+  "item/tool/call params callId": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "item/tool/call params namespace": {
+    "direction": "receive",
+    "type": "null|string"
+  },
+  "item/tool/call params threadId": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "item/tool/call params tool": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "item/tool/call params turnId": {
+    "direction": "receive",
+    "type": "string"
+  },
+  "item/tool/call result": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "contentItems",
+      "errorMessage",
+      "structuredContent",
+      "success"
+    ],
+    "required": [
+      "contentItems",
+      "errorMessage",
+      "structuredContent",
+      "success"
+    ]
+  },
+  "item/tool/call result @contentItems": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "contentItems",
+      "success"
+    ],
+    "required": [
+      "contentItems",
+      "success"
+    ]
+  },
+  "item/tool/call result @contentItems.contentItems": {
+    "direction": "send",
+    "type": "array"
+  },
+  "item/tool/call result @contentItems.contentItems.[]": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "audioUrl",
+      "imageUrl",
+      "text",
+      "type"
+    ],
+    "required": [
+      "audioUrl",
+      "imageUrl",
+      "text",
+      "type"
+    ]
+  },
+  "item/tool/call result @contentItems.contentItems.[].@inputText": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "text",
+      "type"
+    ],
+    "required": [
+      "text",
+      "type"
+    ]
+  },
+  "item/tool/call result @contentItems.contentItems.[].@inputText.text": {
+    "direction": "send",
+    "type": "string"
+  },
+  "item/tool/call result @contentItems.contentItems.[].@inputText.type": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "inputText"
+    ]
+  },
+  "item/tool/call result @contentItems.success": {
+    "direction": "send",
+    "type": "boolean"
+  },
+  "config": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "agents",
+      "allow_login_shell",
+      "allow_symlinked_codex_home",
+      "analytics",
+      "approval_policy",
+      "approvals_reviewer",
+      "apps",
+      "apps_mcp_product_sku",
+      "audio",
+      "auto_review",
+      "background_terminal_max_timeout",
+      "browser_use",
+      "chatgpt_base_url",
+      "check_for_update_on_startup",
+      "cli_auth_credentials_store",
+      "cloud",
+      "code_mode",
+      "compact_prompt",
+      "computer_use",
+      "daybreak",
+      "default_permissions",
+      "desktop",
+      "developer_instructions",
+      "disable_paste_burst",
+      "experimental_compact_prompt_file",
+      "experimental_realtime_start_instructions",
+      "experimental_realtime_webrtc_call_base_url",
+      "experimental_realtime_ws_backend_prompt",
+      "experimental_realtime_ws_base_url",
+      "experimental_realtime_ws_model",
+      "experimental_realtime_ws_startup_context",
+      "experimental_thread_store",
+      "experimental_use_unified_exec_tool",
+      "features",
+      "feedback",
+      "file_opener",
+      "forced_chatgpt_workspace_id",
+      "forced_login_method",
+      "ghost_snapshot",
+      "goals",
+      "hide_agent_reasoning",
+      "history",
+      "hooks",
+      "include_apps_instructions",
+      "include_collaboration_mode_instructions",
+      "include_environment_context",
+      "include_environment_context_time",
+      "include_permissions_instructions",
+      "instructions",
+      "log_dir",
+      "marketplaces",
+      "mcp_enterprise_managed_auth",
+      "mcp_oauth_callback_port",
+      "mcp_oauth_callback_url",
+      "mcp_oauth_credentials_store",
+      "mcp_optional_startup_grace_ms",
+      "mcp_servers",
+      "memories",
+      "model",
+      "model_auto_compact_token_limit",
+      "model_auto_compact_token_limit_scope",
+      "model_catalog_json",
+      "model_context_window",
+      "model_instructions_file",
+      "model_post_turn_compact_threshold_percent",
+      "model_provider",
+      "model_providers",
+      "model_reasoning_effort",
+      "model_reasoning_summary",
+      "model_verbosity",
+      "notice",
+      "notify",
+      "openai_base_url",
+      "orchestrator",
+      "oss_provider",
+      "otel",
+      "permissions",
+      "personality",
+      "plan_mode_reasoning_effort",
+      "plugins",
+      "profile",
+      "profiles",
+      "project_doc_fallback_filenames",
+      "project_doc_max_bytes",
+      "project_root_markers",
+      "projects",
+      "realtime",
+      "responses",
+      "responses_api_metadata",
+      "review_model",
+      "rollout_trace",
+      "sandbox_mode",
+      "sandbox_workspace_write",
+      "service_tier",
+      "shell_environment_policy",
+      "show_raw_agent_reasoning",
+      "skills",
+      "sqlite_home",
+      "suppress_unstable_features_warning",
+      "thread_unload_delay_secs",
+      "tool_output_token_limit",
+      "tool_suggest",
+      "tools",
+      "tui",
+      "web_search",
+      "windows"
+    ],
+    "limits": [
+      "additionalProperties=false"
+    ]
+  },
+  "config agents": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "default_subagent_model",
+      "default_subagent_reasoning_effort",
+      "enabled",
+      "interrupt_message",
+      "max_concurrent_threads_per_session",
+      "max_depth"
+    ]
+  },
+  "config agents.enabled": {
+    "direction": "send",
+    "type": "boolean"
+  },
+  "config allow_login_shell": {
+    "direction": "send",
+    "type": "boolean"
+  },
+  "config analytics": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "enabled"
+    ],
+    "limits": [
+      "additionalProperties=false"
+    ]
+  },
+  "config analytics.enabled": {
+    "direction": "send",
+    "type": "boolean"
+  },
+  "config approval_policy": {
+    "direction": "send",
+    "type": "object|string",
+    "enum": [
+      "never",
+      "on-request"
+    ],
+    "keys": [
+      "granular"
+    ],
+    "required": [
+      "granular"
+    ],
+    "limits": [
+      "additionalProperties=false"
+    ]
+  },
+  "config approvals_reviewer": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "auto_review",
+      "guardian_subagent",
+      "user"
+    ]
+  },
+  "config check_for_update_on_startup": {
+    "direction": "send",
+    "type": "boolean"
+  },
+  "config cli_auth_credentials_store": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "auto",
+      "ephemeral",
+      "file",
+      "keyring"
+    ]
+  },
+  "config default_permissions": {
+    "direction": "send",
+    "type": "string"
+  },
+  "config features": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "agent_message_board",
+      "agent_message_board_mcp",
+      "analytics_plan_history",
+      "api_key_cyber_access_programs",
+      "api_key_model_discovery",
+      "app_server_websocket_compression",
+      "apply_patch_freeform",
+      "apply_patch_preserve_line_endings",
+      "apply_patch_streaming_events",
+      "apps",
+      "apps_early_resource_discovery",
+      "apps_mcp_path_override",
+      "async_compaction",
+      "async_compaction_root_only",
+      "auth_elicitation",
+      "background_paginated_rollout_migration",
+      "bedrock_setup_wizard",
+      "browser_annotation_api",
+      "browser_use",
+      "browser_use_external",
+      "browser_use_full_cdp_access",
+      "catalog_apps_instructions",
+      "chatgpt_account_switching",
+      "chronicle",
+      "cli_daybreak",
+      "cli_resume_account_check",
+      "code_mode",
+      "code_mode_all_tools_schema",
+      "code_mode_buffered_exec",
+      "code_mode_host",
+      "code_mode_host_grpc",
+      "code_mode_host_output_truncation",
+      "code_mode_interrupt",
+      "code_mode_mcp_result_dedup",
+      "code_mode_only",
+      "code_mode_only_strict_3p_tools",
+      "code_mode_prewarm",
+      "code_mode_schema_composition",
+      "code_mode_tool_description_first",
+      "code_mode_tool_search",
+      "codex_apps_mcp_2026_07_28",
+      "codex_git_commit",
+      "codex_hooks",
+      "collab",
+      "collaboration_modes",
+      "command_sessions_world_state",
+      "compact_filesystem_context",
+      "compaction_image_budget",
+      "compress_skill_paths",
+      "computer_use",
+      "concurrent_reasoning_summaries",
+      "config_tools",
+      "connector_tool_result_passthrough",
+      "connectors",
+      "content_item_kinds",
+      "context_management",
+      "credential_masking",
+      "critical_path_timing",
+      "current_time_reminder",
+      "cwd_relative_turn_diffs",
+      "daemon_auto_start",
+      "daemon_updates",
+      "daybreak_program_propagation",
+      "default_mode_request_user_input",
+      "defer_async_user_messaging",
+      "defer_current_time_tool",
+      "defer_environment_context",
+      "defer_goal_tools",
+      "defer_image_generation",
+      "defer_mailbox_preemption",
+      "deferred_executor",
+      "deferred_tool_world_state",
+      "elevated_windows_sandbox",
+      "enable_experimental_windows_sandbox",
+      "enable_fanout",
+      "enable_mcp_apps",
+      "enable_request_compression",
+      "exec_permission_approvals",
+      "executed_tool_call_metadata",
+      "executor_capability_discovery",
+      "executor_capability_discovery_v2",
+      "experimental_use_unified_exec_tool",
+      "experimental_windows_sandbox",
+      "external_agent_memory_import",
+      "external_migration",
+      "fast_mode",
+      "file_backed_tool_audio",
+      "gateway_setup_wizard",
+      "gcp_setup_wizard",
+      "goals",
+      "guardian_approval",
+      "guardian_audio_transcription",
+      "guardian_conversation_history_tools",
+      "guardian_denial_reconsideration",
+      "guardian_enhanced_node_repl_transcripts",
+      "guardian_ext",
+      "guardian_include_additional_context",
+      "guardian_native_action_framing",
+      "guardian_native_multi_agent_history",
+      "guardian_nested_approval_context",
+      "guardian_node_repl_transcript_images",
+      "guardian_recorded_items",
+      "guardian_reuse_parent_compaction",
+      "guardian_root_handoff_context",
+      "guardian_trust_orchestrator_connectors",
+      "guardianv2",
+      "guardianv2_decisions_comparison",
+      "guardianv3",
+      "hide_model_catalog_in_context",
+      "hooks",
+      "host_skills_read",
+      "image_detail_original",
+      "image_generation",
+      "image_generation_animation",
+      "image_resize_notice",
+      "imagegenext",
+      "in_app_browser",
+      "in_app_chat",
+      "in_app_dictation",
+      "in_app_local_automation",
+      "in_app_updates",
+      "in_app_voice",
+      "incremental_exec_tools",
+      "incremental_tools",
+      "incremental_tools_legacy",
+      "instant_interrupt",
+      "interrupt_on_cancel",
+      "item_ids",
+      "js_repl",
+      "js_repl_tools_only",
+      "local_thread_store_compression",
+      "local_thread_store_shared_compression",
+      "login_shell_package_path",
+      "mcp_2026_07_28",
+      "mcp_connection_sharing",
+      "mcp_direct_call_mixed_output",
+      "mcp_lazy_stdio_startup",
+      "mcp_oauth_refresh_coordination",
+      "mcp_refresh_reason_telemetry",
+      "mcp_shared_repl_cwd",
+      "mcp_tool_list_changed",
+      "memories",
+      "memory_tool",
+      "mentions_v2",
+      "model_catalog_in_context",
+      "model_catalog_lookup",
+      "multi_agent",
+      "multi_agent_mode",
+      "multi_agent_v2",
+      "multi_agent_v2_dynamic_tools",
+      "multi_env_copy_file",
+      "multi_environment_mcp",
+      "network_proxy",
+      "non_prefixed_mcp_tool_names",
+      "nonfatal_clock_read_errors",
+      "omit_app_server_notification_media",
+      "omit_skill_descriptions",
+      "omit_tool_namespace_descriptions",
+      "output_token_replay",
+      "pathless_host_skills",
+      "per_environment_context",
+      "personality",
+      "pets",
+      "pets_creation",
+      "plugin_discovery_prefetch",
+      "plugin_hooks",
+      "plugin_sharing",
+      "plugins",
+      "powershell_shell_version",
+      "prediction_preserve_parent_tools",
+      "prefer_mxc",
+      "prefer_search_mcp",
+      "prevent_idle_sleep",
+      "psp",
+      "realtime_conversation",
+      "realtime_frames_local",
+      "reasoning_effort_override",
+      "recommended_plugins",
+      "remote_compaction_v2",
+      "remote_control",
+      "remote_models",
+      "remote_plugin",
+      "request_permissions",
+      "request_permissions_tool",
+      "request_rule",
+      "resize_all_images",
+      "respect_system_proxy",
+      "responses_websockets",
+      "responses_websockets_v2",
+      "restored_history_prewarm",
+      "retain_client_developer_messages",
+      "retain_client_tool_outputs",
+      "reuse_executor_config_for_mcp",
+      "rollout_budget",
+      "rollout_image_blobs",
+      "runtime_agent_instances",
+      "runtime_metrics",
+      "safe_image_decoder",
+      "search_tool",
+      "secret_auth_storage",
+      "send_async_message",
+      "send_message_to_user_async",
+      "shell_snapshot",
+      "shell_snapshot_v2",
+      "shell_tool",
+      "shell_zsh_fork",
+      "simplified_selection_hints",
+      "skill_catalog_deltas",
+      "skill_env_var_dependency_prompt",
+      "skill_mcp_dependency_install",
+      "skill_search",
+      "skip_host_skill_discovery",
+      "sleep_tool",
+      "sqlite",
+      "stable_environment_tools",
+      "standalone_web_search",
+      "statsig_gates",
+      "steer",
+      "step_model_switching",
+      "subagent_default_context_limits",
+      "subagent_thread_environments",
+      "suppress_model_change_announcements",
+      "system_proxy_fallback",
+      "telepathy",
+      "terminal_resize_reflow",
+      "terminal_visualization_instructions",
+      "token_budget",
+      "tool_call_mcp_elicitation",
+      "tool_registry",
+      "tool_search",
+      "tool_search_always_defer_mcp_tools",
+      "tool_suggest",
+      "transcript_v2",
+      "tui_app_server",
+      "tui_dots",
+      "tui_extensions_statusline",
+      "tui_multi_backend",
+      "tui_workspace",
+      "ultrafast_mode",
+      "unavailable_dummy_tools",
+      "unbounded_connection_retries",
+      "undo",
+      "unified_exec",
+      "unified_exec_tty",
+      "unified_exec_zsh_fork",
+      "unified_image_budget",
+      "untrusted_as_tool_output",
+      "use_agent_identity",
+      "use_legacy_landlock",
+      "use_linux_sandbox_bwrap",
+      "use_xaa",
+      "utc_environment_date",
+      "view_image",
+      "wake_on_agent_messages",
+      "web_search",
+      "web_search_cached",
+      "web_search_indexed_default",
+      "web_search_request",
+      "windows_sandbox_service",
+      "workspace_dependencies",
+      "workspace_owner_usage_nudge",
+      "worktrees",
+      "write_stdin_approval"
+    ],
+    "limits": [
+      "additionalProperties=false"
+    ]
+  },
+  "config features.api_key_model_discovery": {
+    "direction": "send",
+    "type": "boolean"
+  },
+  "config features.apps": {
+    "direction": "send",
+    "type": "boolean"
+  },
+  "config features.code_mode": {
+    "direction": "send",
+    "type": "boolean|object",
+    "keys": [
+      "default_exec_yield_time_ms",
+      "direct_only_tool_namespaces",
+      "enabled",
+      "excluded_tool_namespaces",
+      "experimental_show_cell_overhead",
+      "tool_input_schema_max_bytes"
+    ],
+    "limits": [
+      "additionalProperties=false"
+    ]
+  },
+  "config features.code_mode_only": {
+    "direction": "send",
+    "type": "boolean"
+  },
+  "config features.daemon_updates": {
+    "direction": "send",
+    "type": "boolean"
+  },
+  "config features.default_mode_request_user_input": {
+    "direction": "send",
+    "type": "boolean"
+  },
+  "config features.external_agent_memory_import": {
+    "direction": "send",
+    "type": "boolean"
+  },
+  "config features.goals": {
+    "direction": "send",
+    "type": "boolean"
+  },
+  "config features.image_generation": {
+    "direction": "send",
+    "type": "boolean"
+  },
+  "config features.memories": {
+    "direction": "send",
+    "type": "boolean"
+  },
+  "config features.multi_agent": {
+    "direction": "send",
+    "type": "boolean"
+  },
+  "config features.multi_agent_v2": {
+    "direction": "send",
+    "type": "boolean|object",
+    "keys": [
+      "default_wait_timeout_ms",
+      "disable_direct_message",
+      "disable_native_tools",
+      "enabled",
+      "expose_spawn_agent_environment_ids",
+      "expose_spawn_agent_model_overrides",
+      "expose_spawn_agent_service_tier",
+      "hide_spawn_agent_metadata",
+      "interrupt_at_item_boundary",
+      "max_concurrent_threads_per_session",
+      "max_wait_timeout_ms",
+      "message_board_in_memory",
+      "message_board_remote",
+      "min_wait_timeout_ms",
+      "multi_agent_mode_hint_text",
+      "non_code_mode_only",
+      "preserve_fork_prefix",
+      "root_agent_usage_hint_text",
+      "subagent_developer_instructions",
+      "subagent_usage_hint_text",
+      "tool_namespace",
+      "usage_hint_enabled",
+      "usage_hint_text",
+      "wait_agent_enabled"
+    ],
+    "limits": [
+      "additionalProperties=false"
+    ]
+  },
+  "config features.plugin_discovery_prefetch": {
+    "direction": "send",
+    "type": "boolean"
+  },
+  "config features.plugins": {
+    "direction": "send",
+    "type": "boolean"
+  },
+  "config features.remote_control": {
+    "direction": "send",
+    "type": "boolean"
+  },
+  "config features.remote_models": {
+    "direction": "send",
+    "type": "boolean"
+  },
+  "config features.remote_plugin": {
+    "direction": "send",
+    "type": "boolean"
+  },
+  "config features.send_message_to_user_async": {
+    "direction": "send",
+    "type": "boolean|object",
+    "keys": [
+      "direct_only",
+      "root_agent",
+      "subagents"
+    ],
+    "limits": [
+      "additionalProperties=false"
+    ]
+  },
+  "config features.standalone_web_search": {
+    "direction": "send",
+    "type": "boolean"
+  },
+  "config forced_login_method": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "api",
+      "chatgpt"
+    ]
+  },
+  "config history": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "max_bytes",
+      "persistence"
+    ],
+    "limits": [
+      "additionalProperties=false"
+    ]
+  },
+  "config history.persistence": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "none",
+      "save-all"
+    ]
+  },
+  "config memories": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "consolidation_model",
+      "consolidation_service_tier",
+      "dedicated_tools",
+      "disable_on_external_context",
+      "dual_write",
+      "extract_model",
+      "generate_memories",
+      "max_raw_memories_for_consolidation",
+      "max_rollout_age_days",
+      "max_rollouts_per_startup",
+      "max_unused_days",
+      "min_rate_limit_remaining_percent",
+      "min_rollout_idle_hours",
+      "use_memories",
+      "version"
+    ],
+    "limits": [
+      "additionalProperties=false"
+    ]
+  },
+  "config memories.generate_memories": {
+    "direction": "send",
+    "type": "boolean"
+  },
+  "config memories.use_memories": {
+    "direction": "send",
+    "type": "boolean"
+  },
+  "config model": {
+    "direction": "send",
+    "type": "string"
+  },
+  "config model_catalog_json": {
+    "direction": "send",
+    "type": "string"
+  },
+  "config model_provider": {
+    "direction": "send",
+    "type": "string"
+  },
+  "config model_providers": {
+    "direction": "send",
+    "type": "object"
+  },
+  "config model_providers.*": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "auth",
+      "aws",
+      "base_url",
+      "capabilities",
+      "credential_file",
+      "env_http_headers",
+      "env_key",
+      "env_key_instructions",
+      "experimental_bearer_token",
+      "gateway_oauth",
+      "http_headers",
+      "location",
+      "model_catalog_url",
+      "name",
+      "project_id",
+      "query_params",
+      "request_max_retries",
+      "requires_openai_auth",
+      "stream_idle_timeout_ms",
+      "stream_max_retries",
+      "supports_standalone_web_search",
+      "supports_websockets",
+      "usage_url",
+      "websocket_connect_timeout_ms",
+      "wire_api"
+    ],
+    "limits": [
+      "additionalProperties=false"
+    ]
+  },
+  "config model_providers.*.base_url": {
+    "direction": "send",
+    "type": "string"
+  },
+  "config model_providers.*.env_key": {
+    "direction": "send",
+    "type": "string"
+  },
+  "config model_providers.*.name": {
+    "direction": "send",
+    "type": "string"
+  },
+  "config model_providers.*.request_max_retries": {
+    "direction": "send",
+    "type": "integer",
+    "limits": [
+      "format=uint64",
+      "minimum=0"
+    ]
+  },
+  "config model_providers.*.requires_openai_auth": {
+    "direction": "send",
+    "type": "boolean"
+  },
+  "config model_providers.*.stream_max_retries": {
+    "direction": "send",
+    "type": "integer",
+    "limits": [
+      "format=uint64",
+      "minimum=0"
+    ]
+  },
+  "config model_providers.*.supports_websockets": {
+    "direction": "send",
+    "type": "boolean"
+  },
+  "config model_providers.*.wire_api": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "responses"
+    ]
+  },
+  "config model_reasoning_effort": {
+    "direction": "send",
+    "type": "string",
+    "limits": [
+      "minLength=1"
+    ]
+  },
+  "config model_reasoning_summary": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "auto",
+      "concise",
+      "detailed",
+      "none"
+    ]
+  },
+  "config permissions": {
+    "direction": "send",
+    "type": "object"
+  },
+  "config shell_environment_policy": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "exclude",
+      "experimental_use_profile",
+      "filters",
+      "ignore_default_excludes",
+      "include_only",
+      "inherit",
+      "set"
+    ],
+    "limits": [
+      "additionalProperties=false"
+    ]
+  },
+  "config shell_environment_policy.exclude": {
+    "direction": "send",
+    "type": "array"
+  },
+  "config shell_environment_policy.exclude.[]": {
+    "direction": "send",
+    "type": "string"
+  },
+  "config shell_environment_policy.inherit": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "all",
+      "core",
+      "none"
+    ]
+  },
+  "config tools": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "experimental_request_user_input",
+      "image_generation",
+      "update_plan",
+      "web_search"
+    ],
+    "limits": [
+      "additionalProperties=false"
+    ]
+  },
+  "config tools.experimental_request_user_input": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "enabled"
+    ],
+    "limits": [
+      "additionalProperties=false"
+    ]
+  },
+  "config tools.experimental_request_user_input.enabled": {
+    "direction": "send",
+    "type": "boolean"
+  },
+  "config web_search": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "cached",
+      "disabled",
+      "indexed",
+      "live"
+    ]
+  },
+  "config profile": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "credentials",
+      "description",
+      "extends",
+      "filesystem",
+      "network",
+      "workspace_roots"
+    ],
+    "limits": [
+      "additionalProperties=false"
+    ]
+  },
+  "config profile filesystem": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "glob_scan_max_depth"
+    ]
+  },
+  "config profile network": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "allow_local_binding",
+      "allow_upstream_proxy",
+      "dangerously_allow_all_unix_sockets",
+      "dangerously_allow_non_loopback_proxy",
+      "domains",
+      "enable_socks5",
+      "enable_socks5_udp",
+      "enabled",
+      "mitm",
+      "mode",
+      "proxy_url",
+      "socks_url",
+      "transparent_tcp",
+      "unix_sockets"
+    ],
+    "limits": [
+      "additionalProperties=false"
+    ]
+  },
+  "config profile network.enabled": {
+    "direction": "send",
+    "type": "boolean"
+  }
+}

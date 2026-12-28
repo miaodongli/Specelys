@@ -1,6 +1,7 @@
 //! Short-lived local operations. Each child gets one request on stdin, never in argv.
 //! Neither file browsing nor history lookup needs a running model or a login.
-use crate::agent::Bridge;
+use crate::agent::{Bridge, Pool, retire_chats, retire_provider};
+use axum::extract::State;
 use axum::{Json, Router, extract::DefaultBodyLimit, http::StatusCode, routing::post};
 use axum::{
     body::Body,
@@ -19,7 +20,7 @@ static READERS: Semaphore = Semaphore::const_new(6);
 static CONNECTIONS: Mutex<()> = Mutex::const_new(());
 type Reply = Result<Json<Value>, StatusCode>;
 
-pub fn routes() -> Router {
+pub fn routes() -> Router<Pool> {
     Router::new()
         .route(
             "/api/project-file",
@@ -88,14 +89,16 @@ async fn project_file(Json(req): Json<Value>) -> Result<Response, StatusCode> {
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
-async fn library(Json(req): Json<Value>) -> Reply {
+async fn library(State(pool): State<Pool>, Json(req): Json<Value>) -> Reply {
     let _permit = READERS
         .acquire()
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    invoke("library", req).await
+    let answer = invoke("library", req).await?;
+    retire_chats(&pool, &answer.0["retire"], None);
+    Ok(answer)
 }
-async fn connections(Json(req): Json<Value>) -> Reply {
+async fn connections(State(pool): State<Pool>, Json(req): Json<Value>) -> Reply {
     // Read atomic catalog snapshots immediately, even during a slow provider refresh.
     if req["action"] == "list" {
         let _permit = READERS
@@ -105,7 +108,13 @@ async fn connections(Json(req): Json<Value>) -> Reply {
         return invoke("connections", req).await;
     }
     let _guard = CONNECTIONS.lock().await;
-    invoke("connections", req).await
+    let change = matches!(req["action"].as_str(), Some("save" | "remove"));
+    let provider = req["provider"].as_str().unwrap_or_default().to_owned();
+    let answer = invoke("connections", req).await?;
+    if change && answer.0.get("error").is_none() {
+        retire_provider(&pool, &provider);
+    }
+    Ok(answer)
 }
 pub(crate) async fn invoke(kind: &str, req: Value) -> Reply {
     let mut process = Bridge::launch().map_err(|_| StatusCode::BAD_GATEWAY)?;

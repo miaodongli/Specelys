@@ -1,3 +1,4 @@
+import { fromLocal } from './local.ts'
 export type Service = 'codex' | 'openai' | 'deepseek' | 'glm' | 'kimi' | 'qwen' | `custom_${string}`
 export type Settings = {
   provider: Service
@@ -7,7 +8,14 @@ export type Settings = {
   conversationId?: string
 }
 export type Control = {
-  plugins: { id: string; name: string; description: string; current?: string }[]
+  plugins: {
+    id: string
+    name: string
+    description: string
+    current?: string
+    document?: string
+    version?: number
+  }[]
 }
 export type Operation = {
   plugin?: string
@@ -34,21 +42,25 @@ export type Receipt = {
   operation?: string
   mode?: string
   data?: unknown
+  board?: Control
 }
 
 const headers = { 'Content-Type': 'application/json', 'X-SPS': 'workbench' }
 
 function post(path: string, body: object, signal?: AbortSignal, keepalive = false) {
-  return fetch('/api/agent' + path, {
-    method: 'POST',
-    mode: 'same-origin',
-    redirect: 'error',
-    credentials: 'omit',
-    headers,
-    body: JSON.stringify(body),
+  return fromLocal(
+    fetch('/api/agent' + path, {
+      method: 'POST',
+      mode: 'same-origin',
+      redirect: 'error',
+      credentials: 'omit',
+      headers,
+      body: JSON.stringify(body),
+      signal,
+      keepalive,
+    }),
     signal,
-    keepalive,
-  })
+  )
 }
 
 export type AccountAction = 'status' | 'login' | 'logout' | 'cancel'
@@ -81,8 +93,8 @@ export function closeSession(session: string) {
   void post('/close', { session }, undefined, true).catch(() => {})
 }
 
-export async function steer(session: string, text: string, signal: AbortSignal) {
-  const res = await post('/steer', { session, text }, signal)
+export async function steer(session: string, text: string, signal: AbortSignal, notice = false) {
+  const res = await post('/steer', { session, text, notice }, signal)
   if (!res.ok) throw Error('补充指令未送达，请等本轮结束后重新发送。')
 }
 
@@ -141,10 +153,13 @@ export class OutputFiles {
   }
 }
 
-type Update = {
-  kind: 'progress' | 'delta' | 'shell' | 'summary' | 'summaryDelta' | 'commentary'
-  text: string
-}
+type Update =
+  | { kind: 'workspace'; active: boolean }
+  | {
+      warning?: boolean
+      kind: 'research' | 'progress' | 'delta' | 'shell' | 'summary' | 'summaryDelta' | 'commentary'
+      text: string
+    }
 export async function ask(
   settings: Settings,
   text: string,
@@ -157,7 +172,8 @@ export async function ask(
   // The runtime owns context. Never replay old user messages on provider changes.
   const res = await post('', { ...settings, text, session, state }, signal)
   if (res.status === 409) throw Error('上一次请求还在结束，请稍后重试。')
-  if (!res.ok || !res.body) throw Error('无法启动 Agent，请检查本机工作台。')
+  if (res.status === 429) throw Error('本机正在处理的会话过多，请稍后重试。')
+  if (!res.ok || !res.body) throw Error('SPS 本机服务未能启动本轮任务。')
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
   const seen = new Set<string>()
   const outputs = new OutputFiles()
@@ -166,7 +182,7 @@ export async function ask(
   let buffer = ''
   try {
     while (true) {
-      const { done, value } = await reader.read()
+      const { done, value } = await fromLocal(reader.read(), signal)
       signal.throwIfAborted()
       if (failed) throw failed
       if (done) break
@@ -177,6 +193,10 @@ export async function ask(
         buffer = buffer.slice(nl + 1)
         if (!line.trim()) continue
         const msg = JSON.parse(line)
+        if (msg.kind === 'workspace') {
+          update({ kind: 'workspace', active: msg.active === true })
+          continue
+        }
         if (msg.kind === 'error') throw Error(msg.text)
         if (msg.kind === 'answer') {
           if (typeof msg.text !== 'string' || !msg.text.trim())
@@ -184,7 +204,15 @@ export async function ask(
           return msg.text as string
         }
         if (
-          ['progress', 'delta', 'shell', 'summary', 'summaryDelta', 'commentary'].includes(msg.kind)
+          [
+            'research',
+            'progress',
+            'delta',
+            'shell',
+            'summary',
+            'summaryDelta',
+            'commentary',
+          ].includes(msg.kind)
         ) {
           if (typeof msg.text === 'string' && msg.text) update(msg)
           continue
@@ -217,5 +245,5 @@ export async function ask(
   } finally {
     await reader.cancel().catch(() => {})
   }
-  throw Error('会话连接中断，未收到完整回复。')
+  throw Error('与 SPS 本机服务的连接中断，未收到完整回复。')
 }

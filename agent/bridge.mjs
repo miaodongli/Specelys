@@ -3,11 +3,11 @@ import { once } from 'node:events'
 import { createInterface } from 'node:readline'
 import { connections, savedCredential, credentialId, modelCapabilities } from './connections.mjs'
 import { library, prepareContext, persistOutput, projectFile } from './library.mjs'
-import { models, PublicError } from './runtime.mjs'
-import { Account } from './account.mjs'
+import { models, Account } from './codex/index.mjs'
+import { PublicError } from './providers.mjs'
 import { Session, publicMessage } from './session.mjs'
-
-process.umask(0o077)
+import { guardBridge } from './platform/index.mjs'
+guardBridge(shutdown)
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity })
 // Keep large local outputs bounded by the pipe, even when the page is slow.
 let draining
@@ -43,7 +43,10 @@ async function receive(m) {
             ? await connections(m.data)
             : m.kind === 'persist'
               ? persistOutput(m.data)
-              : library(m.data)
+              : library(
+                  m.data,
+                  m.data?.action === 'research' ? await credentialId(m.data.provider) : undefined,
+                )
         emit({ kind: m.kind, data })
       } catch (e) {
         emit({
@@ -99,7 +102,7 @@ async function receive(m) {
       session.report(m)
       break
     case 'steer': {
-      const ok = await session.steer(m.text).catch(() => false)
+      const ok = await session.steer(m.text, m.notice).catch(() => false)
       emit({ kind: 'steered', id: m.id, ok })
       break
     }
@@ -123,5 +126,3 @@ lines.on('line', (line) => {
   receive(m).catch((error) => emit({ kind: 'error', text: publicMessage(error) }))
 })
 lines.once('close', shutdown)
-process.once('SIGTERM', shutdown)
-process.stdout.once('error', shutdown)

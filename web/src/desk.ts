@@ -577,6 +577,8 @@ export class Desk {
             name: p.name,
             description: p.description,
             // A snapshot may contain instrument headers or free-form sample labels.
+            document: s?.document,
+            version: s?.snapshot.version,
             current: s
               ? '已打开' + (s.snapshot.dirty ? '，未保存' : '') + ' · 版本 ' + s.snapshot.version
               : undefined,

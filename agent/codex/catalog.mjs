@@ -1,27 +1,12 @@
-// 0.180.0, Linux x64. Captured via model/list with an empty HOME and no
-// network. This is a picker fallback only and never grants model access.
+// Offline picker data is captured with no network and a fresh account home.
 import { createHash } from 'node:crypto'
-import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { apiReasoning, version } from './runtime.mjs'
-import { isCustom, validModelId } from './providers.mjs'
+import { vault } from '../platform/index.mjs'
+import { Runtime, PublicError, loginError, apiReasoning, version } from './runtime.mjs'
+import { isCustom, validModelId } from '../providers.mjs'
 
-const snapshotVersion = '0.180.0'
+import lock from '../../vendor/runtime-lock.json' with { type: 'json' }
 const ttlMs = 300_000 // codex-rs/models-manager/src/manager.rs DEFAULT_MODEL_CACHE_TTL
-const snapshot = [
-  ['gpt-6.3-astra', 'GPT-6.3-Astra', 'low', 'low medium high xhigh max ultra persistent', true],
-  ['gpt-6.2-sol', 'GPT-6.2-Sol', 'low', 'low medium high xhigh max ultra'],
-  ['gpt-6.2-astra', 'GPT-6.2-Astra', 'low', 'low medium high xhigh max ultra'],
-  ['gpt-6.1-terra', 'GPT-6.1 Terra', 'low', 'low medium high xhigh max ultra'],
-  ['gpt-6.1-sol', 'GPT-6.1-Sol', 'low', 'low medium high xhigh max ultra'],
-  ['gpt-6-astra', 'GPT-6-Astra', 'low', 'low medium high xhigh max ultra'],
-  ['gpt-6-sol', 'GPT-6-Sol', 'medium', 'low medium high xhigh max ultra'],
-  ['gpt-6-luna', 'GPT-6-Luna', 'medium', 'low medium high xhigh max'],
-  ['gpt-5.6-sol', 'GPT-5.6-Sol', 'low', 'low medium high xhigh max ultra'],
-  ['gpt-5.6-terra', 'GPT-5.6-Terra', 'medium', 'low medium high xhigh max ultra'],
-  ['gpt-5.6-luna', 'GPT-5.6-Luna', 'medium', 'low medium high xhigh max'],
-  ['gpt-5.5', 'GPT-5.5', 'medium', 'low medium high xhigh'],
-]
+const snapshot = lock.offlineModels
 
 // Ultra and Persistent change how the agent works. Only expose ordinary
 // per-request efforts understood by the SPS session and the selected model.
@@ -92,7 +77,6 @@ export function candidates(provider, rows, key, cached = false) {
 }
 
 function offline() {
-  if (version !== snapshotVersion) return []
   return snapshot.map(([id, name, defaultEffort, values, isDefault]) => ({
     id,
     name,
@@ -105,20 +89,8 @@ function offline() {
 // its parent. Never touch a global Codex cache. No fallback on a broken file
 // may change the selected account or expose cached login details.
 function nativeCatalog() {
-  let fd
   try {
-    const file = join(process.env.HOME, '.specelys', 'chatgpt', 'models_cache.json')
-    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
-    const st = fstatSync(fd)
-    if (
-      !st.isFile() ||
-      st.nlink !== 1 ||
-      st.uid !== process.getuid() ||
-      st.mode & 0o077 ||
-      st.size > 8 * 1024 * 1024
-    )
-      return
-    const raw = JSON.parse(readFileSync(fd, 'utf8'))
+    const raw = vault.readAccountCache('models_cache.json')
     const updatedAt = Date.parse(raw.fetched_at)
     if (
       raw.client_version !== version ||
@@ -153,8 +125,6 @@ function nativeCatalog() {
       }
   } catch {
     // Private, partial, missing and old cache files are all cache misses.
-  } finally {
-    if (fd !== undefined) closeSync(fd)
   }
 }
 
@@ -215,5 +185,42 @@ export function chatCatalog(login, record) {
     source,
     ...(updatedAt ? { updatedAt } : {}),
     needsRefresh: !updatedAt || Date.now() - updatedAt >= ttlMs,
+  }
+}
+
+const error = (message) => new PublicError(message)
+const timeout = '获取模型列表超时，请检查网络后重试。'
+export async function fetchAccountModels() {
+  const runtime = new Runtime({ provider: 'codex' })
+  let timer
+  try {
+    const fetchList = async () => {
+      await runtime.start()
+      const account = await runtime.rpc('account/read', { refreshToken: false })
+      if (account?.account?.type !== 'chatgpt') throw error(loginError)
+      const rows = []
+      let cursor
+      const seen = new Set()
+      do {
+        if (seen.has(cursor) || seen.size >= 20) throw error('ChatGPT 模型目录分页异常，请重试。')
+        seen.add(cursor)
+        const page = await runtime.rpc('model/list', { includeHidden: false, limit: 100, cursor })
+        if (!Array.isArray(page?.data)) throw error('ChatGPT 模型目录不可用。')
+        rows.push(...page.data)
+        cursor = page.nextCursor
+      } while (cursor && rows.length < 500)
+      const models = candidates('codex', rows)
+      if (!models.length) throw error('ChatGPT 模型目录为空，请稍后重试。')
+      return models
+    }
+    return await Promise.race([
+      fetchList(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(error(timeout)), 15000)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+    runtime.stop()
   }
 }

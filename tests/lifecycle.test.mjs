@@ -85,10 +85,13 @@ test('刷新和隐藏标签保留实例，最后一页关闭后自动退出', { 
   assert.match(await run('status', port), /2 个标签页/)
   refreshed()
   // No browser JS heartbeat during the full grace period.
-  await delay(11000)
+  await delay(4700)
   assert.match(await run('status', port), /1 个标签页/)
+  const started = performance.now()
   other()
   assert.equal((await closed)[0], 0)
+  const ms = performance.now() - started
+  assert.ok(ms >= 2700 && ms < 7000, 'last close took ' + ms + 'ms')
   assert.match(await run('status', port), /未运行/)
 })
 

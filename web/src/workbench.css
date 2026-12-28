@@ -174,10 +174,10 @@
   line-height: 1;
   color: var(--warning);
 }
-.wb-hint {
-  color: var(--soft);
-  font-size: var(--ui-size);
-  line-height: 1.8;
+.plugin-tabs .plugin-icon,
+.shell .resume .plugin-icon {
+  width: 1.35em;
+  height: 1.35em;
 }
 .wb-list-top .text {
   display: inline-flex;

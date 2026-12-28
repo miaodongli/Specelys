@@ -1,9 +1,6 @@
-import { createHash } from 'node:crypto'
-import { openSync, readSync, closeSync } from 'node:fs'
-import { spawn } from 'node:child_process'
-import { lstatSync, mkdirSync, readFileSync, realpathSync, accessSync, constants } from 'node:fs'
-import { isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { sandbox, vault } from '../platform/index.mjs'
+import { bundleRoot, roles, verifyBundled, version, loginConstraint } from '../platform/package.mjs'
 import { createInterface } from 'node:readline'
 import { EventEmitter } from 'node:events'
 import {
@@ -16,15 +13,14 @@ import {
   validEndpoint,
   validModelId,
   validateKey,
-} from './providers.mjs'
+} from '../providers.mjs'
 import { startChatTransport } from './chat-transport.mjs'
-import catalogData from './models.json' with { type: 'json' }
-import manifest from '../package.json' with { type: 'json' }
+import catalogData from '../models.json' with { type: 'json' }
+import manifest from '../../package.json' with { type: 'json' }
 
-const catalog = fileURLToPath(new URL('./models.json', import.meta.url))
-const root = fileURLToPath(new URL('../vendor/codex/', import.meta.url))
-export const version = '0.180.0'
-export { PublicError }
+const catalog = fileURLToPath(new URL('../models.json', import.meta.url))
+export { PublicError, version }
+export const { hasLogin } = vault
 export const models = {
   openai: 'gpt-5.4-mini',
   deepseek: 'deepseek-flash',
@@ -33,7 +29,6 @@ export const models = {
 const endpoints = { openai: 'https://api.openai.com/v1', deepseek: 'https://api.deepseek.com' }
 export const loginError = '请在「设置」中重新登录当前账号，再发送消息。'
 const unavailable = 'SPS 内置 Agent 不完整或版本不符，请重新安装完整的 SPS 软件包。'
-const stopped = 'SPS 内置 Agent 已退出，请检查 Linux 用户命名空间和 bubblewrap。'
 
 // Only exact API model IDs. ChatGPT capabilities belong to the signed-in account.
 // https://api-docs.deepseek.com/api/create-response/
@@ -106,84 +101,83 @@ export function settings({ provider, model, key }) {
     throw new PublicError('请选择该服务支持的按量 API 模型。')
   return { provider, model, key }
 }
-export function safeError(detail) {
-  if (/401|unauthorized|invalid.api.key|authentication|not.logged.in/i.test(detail))
-    return '鉴权失败，请检查当前服务的登录状态或 API 密钥。'
-  if (/429|402|quota|rate.limit|usage.limit/i.test(detail)) return '服务额度不足或请求过于频繁。'
-  if (/403|forbidden/i.test(detail)) return '服务拒绝访问，请确认账号、地区及模型权限。'
-  if (/400|404|422|model.not.found|unsupported.model/i.test(detail))
-    return '模型或请求格式不受支持，请检查该服务的接口和模型权限。'
-  if (/timed.out|connection|connect|network|dns|stream disconnected/i.test(detail))
-    return '模型连接中断，请检查网络或服务状态。'
+const connectionError = '连接模型服务失败或响应中断，请检查网络和服务状态。'
+
+// Some rejected requests reach Core as an error object with no HTTP status.
+function providerType(text) {
+  if (text.length > 65536 || !text.trimStart().startsWith('{')) return
+  try {
+    const error = JSON.parse(text)?.error
+    if (error && typeof error === 'object') return error.type || error.code || 'unknown'
+  } catch {}
+}
+
+// Core can include provider payloads, local paths and request IDs in its errors.
+// Interpret only known status codes and categories, never echo the payload.
+export function safeError(error, transportFailure) {
+  const detail =
+    typeof error === 'string' ? error : typeof error?.message === 'string' ? error.message : ''
+  const info = error?.codexErrorInfo
+  const network =
+    info?.httpConnectionFailed ??
+    info?.responseStreamConnectionFailed ??
+    info?.responseStreamDisconnected ??
+    info?.responseTooManyFailedAttempts
+  if (transportFailure === 'connection') return connectionError
+  if (transportFailure === 'response') return '模型供应商返回了无法处理的响应。'
+  const type = providerType(detail)
+  const match =
+    !type &&
+    /(?:\bHTTP(?:\/[0-9.]+)?|\bstatus(?: code)?|\berror code|API request failed)\s*[:=(]?\s*([45]\d\d)\b|^([45]\d\d)\b/i.exec(
+      detail,
+    )
+  const status = transportFailure ?? network?.httpStatusCode ?? Number(match?.[1] || match?.[2])
+  if (Number.isInteger(status) && status >= 400 && status <= 599) {
+    const prefix = '模型供应商返回错误（HTTP ' + status + '）。'
+    if (status === 401) return prefix + '鉴权失败，请检查登录状态或 API 密钥。'
+    if (status === 403) return prefix + '请确认账号和模型访问权限。'
+    if (status === 402 || status === 429)
+      return prefix + '请检查可用额度或稍后重试，避免请求过于频繁。'
+    if ([400, 404, 422].includes(status)) return prefix + '请确认型号和接口支持本次请求。'
+    if (status >= 500) return prefix + '服务暂时不可用，请稍后重试。'
+    return prefix
+  }
+  if (type === 'invalid_request_error') return '模型供应商拒绝了请求，请检查模型权限和请求格式。'
+  if (
+    info === 'unauthorized' ||
+    /unauthorized|invalid.api.key|authentication|not.logged.in/i.test(detail)
+  )
+    return '模型供应商鉴权失败，请检查登录状态或 API 密钥。'
+  if (
+    (typeof info === 'string' && /limitExceeded$/i.test(info)) ||
+    /quota|rate.limit|usage.limit/i.test(detail)
+  )
+    return '模型供应商额度不足或请求过于频繁。'
+  if (
+    info === 'modelNotFound' ||
+    info === 'badRequest' ||
+    /model.not.found|unsupported.model|forbidden/i.test(detail)
+  )
+    return '模型供应商拒绝了请求，请检查模型权限和接口。'
+  if (info === 'serverOverloaded' || info === 'internalServerError')
+    return '模型供应商服务异常，请稍后重试。'
+  if (type) return '模型供应商返回了错误，请检查模型和接口。'
+  if (
+    network ||
+    /timed.out|timeout|connection|connect|network|dns|sending request|stream disconnected|econn|enotfound/i.test(
+      detail,
+    )
+  )
+    return connectionError
   return 'Agent 请求未完成，请检查当前服务、模型及登录状态。'
 }
 
-function privateHome() {
-  const home = process.env.HOME
-  if (!home || !isAbsolute(home)) throw new PublicError(loginError)
-  const dir = join(home, '.specelys', 'chatgpt')
-  mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const st = lstatSync(dir)
-  if (
-    !st.isDirectory() ||
-    st.uid !== process.getuid() ||
-    st.mode & 0o077 ||
-    realpathSync(dir) !== dir
-  )
-    throw new PublicError('请检查 SPS 登录目录的所有者与私密权限。')
-  return dir
-}
-export function hasLogin() {
-  const home = process.env.HOME
-  if (!home || !isAbsolute(home)) return false
-  const st = lstatSync(join(home, '.specelys', 'chatgpt', 'auth.json'), { throwIfNoEntry: false })
-  return Boolean(st?.isFile() && st.size)
-}
-
-// Verify once per bridge, before running any bundled executable. Manual work is independent.
-let verified = false
-function verifyPackage() {
-  if (verified) return
+function launch({ provider, model, key, workFd, baseUrl }, transport) {
   try {
-    const lock = JSON.parse(
-      readFileSync(new URL('../vendor/runtime-lock.json', import.meta.url), 'utf8'),
-    )
-    const meta = JSON.parse(readFileSync(join(root, 'codex-package.json'), 'utf8'))
-    if (lock.version !== version || meta.version !== version || meta.variant !== 'codex-app-server')
-      throw Error()
-    const buf = Buffer.allocUnsafe(512 * 1024)
-    for (const name of [
-      'bin/codex-app-server',
-      'bin/codex-code-mode-host',
-      'bin/codex-exec-server',
-      'codex-resources/bwrap',
-      'codex-path/rg',
-      'codex-package.json',
-    ]) {
-      const file = join(root, name)
-      if (!lstatSync(file).isFile() || realpathSync(file) !== file) throw Error()
-      if (name !== 'codex-package.json') accessSync(file, constants.X_OK)
-      const hash = createHash('sha256')
-      const fd = openSync(file, 'r')
-      try {
-        for (;;) {
-          const n = readSync(fd, buf)
-          if (!n) break
-          hash.update(buf.subarray(0, n))
-        }
-      } finally {
-        closeSync(fd)
-      }
-      if (hash.digest('hex') !== lock.files[name]) throw Error()
-    }
-    verified = true
+    verifyBundled()
   } catch {
     throw new PublicError(unavailable)
   }
-}
-
-function launch({ provider, model, key, workFd, masks = [], baseUrl }, transport) {
-  verifyPackage()
   const mock = process.env.SPS_TEST_RESPONSES_URL
   if (
     mock &&
@@ -191,16 +185,8 @@ function launch({ provider, model, key, workFd, masks = [], baseUrl }, transport
   ) {
     throw new PublicError('离线测试实例不接受用户密钥和登录，请使用正式入口。')
   }
-  const env = {
-    HOME: '/home/sps',
-    CODEX_HOME: '/private',
-    PATH: '/opt/runtime/codex-path:/usr/bin:/bin',
-    LANG: 'C.UTF-8',
-    SHELL: '/bin/bash',
-    USER: 'sps',
-    LOGNAME: 'sps',
-    TMPDIR: '/tmp',
-  }
+
+  const env = { CODEX_HOME: '/private' }
   const config = [
     'cli_auth_credentials_store="file"',
     'analytics.enabled=false',
@@ -214,6 +200,10 @@ function launch({ provider, model, key, workFd, masks = [], baseUrl }, transport
     'permissions.sps.filesystem={":root"="read","/work"="write","/tmp"="write","/private"="deny"}',
     'permissions.sps.network.enabled=false',
     'history.persistence="none"',
+    'features.memories=false',
+    'features.external_agent_memory_import=false',
+    'memories.use_memories=false',
+    'memories.generate_memories=false',
     'features.remote_control=false',
     'features.daemon_updates=false',
     'features.remote_plugin=false',
@@ -266,76 +256,28 @@ function launch({ provider, model, key, workFd, masks = [], baseUrl }, transport
     if (provider !== 'openai')
       config.push('web_search="disabled"', 'features.image_generation=false')
   } else config.push('model_provider="openai"', 'model_reasoning_summary="auto"')
-  // Mount only the isolated working copy at /work. Never accept the original project descriptor.
-  // Core runs its own restricted command sandbox inside this separate mount/PID namespace.
-  const args = [
-    '--unshare-all',
-    '--share-net',
-    '--die-with-parent',
-    '--new-session',
-    '--ro-bind',
-    root,
-    '/opt/runtime',
-    '--ro-bind',
+
+  return sandbox.spawnIsolated({
+    root: bundleRoot,
+    roles,
     catalog,
-    '/opt/models.json',
-    '--ro-bind',
-    '/usr/bin',
-    '/usr/bin',
-    '--ro-bind',
-    '/usr/lib',
-    '/usr/lib',
-    '--symlink',
-    'usr/bin',
-    '/bin',
-    '--symlink',
-    'usr/lib',
-    '/lib',
-    '--symlink',
-    'usr/lib64',
-    '/lib64',
-    '--ro-bind-try',
-    '/usr/lib64',
-    '/usr/lib64',
-    ...[
-      '/etc/resolv.conf',
-      '/etc/hosts',
-      '/etc/ssl/certs/ca-certificates.crt',
-      '/etc/nsswitch.conf',
-      '/etc/ld.so.cache',
-      '/etc/os-release',
-    ].flatMap((f) => ['--ro-bind-try', f, f]),
-    '--dev',
-    '/dev',
-    '--proc',
-    '/proc',
-    '--tmpfs',
-    '/tmp',
-    // fd 3 points to the per-session temporary tree, including for project chats.
-    ...(workFd == null ? ['--tmpfs', '/work'] : ['--bind-fd', '3', '/work']),
-    ...masks.flatMap(({ local, directory }) =>
-      directory
-        ? ['--perms', '000', '--tmpfs', '/work/' + local]
-        : ['--ro-bind', '/dev/null', '/work/' + local],
-    ),
-    '--tmpfs',
-    '/home/sps',
-    ...(provider === 'codex' ? ['--bind', privateHome(), '/private'] : ['--tmpfs', '/private']),
-    '--chdir',
-    '/work',
-    '/opt/runtime/bin/codex-app-server',
-    '--listen',
-    'stdio://',
-    '--strict-config',
-    ...(provider === 'codex' ? ['--forced-login-method', 'chatgpt'] : []),
-    ...config.flatMap((c) => ['-c', c]),
-  ]
-  return spawn(join(root, 'codex-resources/bwrap'), args, {
-    env,
-    stdio: ['pipe', 'pipe', mock ? 'inherit' : 'ignore', ...(workFd == null ? [] : [workFd])],
+    workFd,
+    account: provider === 'codex',
+    variables: env,
+    diagnostics: Boolean(mock),
+    command: [
+      '--listen',
+      'stdio://',
+      '--strict-config',
+      ...(provider !== 'codex'
+        ? []
+        : loginConstraint === 'flag'
+          ? ['--forced-login-method', 'chatgpt']
+          : ['-c', 'forced_login_method="chatgpt"']),
+      ...config.flatMap((c) => ['-c', c]),
+    ],
   })
 }
-
 export class Runtime extends EventEmitter {
   #pending = new Map()
   #id = 0
@@ -355,7 +297,7 @@ export class Runtime extends EventEmitter {
       if (this.dead) return
       this.dead = true
       this.transport?.close()
-      for (const p of this.#pending.values()) p.reject(new PublicError(stopped))
+      for (const p of this.#pending.values()) p.reject(new PublicError(sandbox.stopped))
       this.#pending.clear()
       this.emit('closed')
     }
@@ -375,7 +317,7 @@ export class Runtime extends EventEmitter {
         const p = this.#pending.get(msg.id)
         if (!p) return
         this.#pending.delete(msg.id)
-        if (msg.error) p.reject(new PublicError(safeError(msg.error.message)))
+        if (msg.error) p.reject(new PublicError(safeError(msg.error, this.transport?.failure)))
         else p.resolve(msg.result)
       }
     })
@@ -384,7 +326,7 @@ export class Runtime extends EventEmitter {
     if (!this.dead) this.child.stdin.write(JSON.stringify(msg) + '\n')
   }
   async rpc(method, params) {
-    if (this.dead) throw new PublicError(stopped)
+    if (this.dead) throw new PublicError(sandbox.stopped)
     const id = ++this.#id
     let timer
     try {
@@ -409,7 +351,6 @@ export class Runtime extends EventEmitter {
   stop() {
     this.transport?.close()
     if (!this.child) return
-    this.child.stdin.end()
-    if (!this.dead) this.child.kill('SIGTERM')
+    if (!this.dead) sandbox.terminate(this.child)
   }
 }

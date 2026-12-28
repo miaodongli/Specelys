@@ -1,11 +1,12 @@
 //! Local workstation entry point. The browser supplies bytes, never server paths.
 mod agent;
-mod isolation;
+mod integrity;
 mod jobs;
 mod lifecycle;
 mod local;
+mod platform;
 mod plugins;
-mod scratch;
+use platform::scratch;
 
 use axum::{
     Json, Router,
@@ -30,7 +31,7 @@ async fn main() -> io::Result<()> {
         return Err(io::Error::other("找不到 SPS 网页资源，请检查安装包。"));
     }
     let port: u16 = env::var("SPS_PORT")
-        .unwrap_or_else(|_| "17836".into())
+        .unwrap_or_else(|_| "6060".into())
         .parse()
         .map_err(|_| io::Error::other("SPS_PORT 端口无效。"))?;
     let listener = match TcpListener::bind(("127.0.0.1", port)).await {
@@ -52,23 +53,8 @@ async fn main() -> io::Result<()> {
     tokio::select! {
         result = axum::serve(listener, app) => result,
         result = control.run(life) => result,
-        result = tokio::signal::ctrl_c() => result,
-        _ = terminate() => Ok(()),
+        result = platform::shutdown() => result,
     }
-}
-
-#[cfg(unix)]
-async fn terminate() {
-    use tokio::signal::unix::{SignalKind, signal};
-    signal(SignalKind::terminate())
-        .expect("无法监听终止信号")
-        .recv()
-        .await;
-}
-
-#[cfg(not(unix))]
-async fn terminate() {
-    std::future::pending().await
 }
 
 fn router(root: PathBuf, port: u16, life: lifecycle::Lifecycle) -> Router {
@@ -99,7 +85,6 @@ fn router(root: PathBuf, port: u16, life: lifecycle::Lifecycle) -> Router {
             post(plugins::download).layer(DefaultBodyLimit::max(4096)),
         )
         .merge(agent::routes())
-        .merge(local::routes())
         .merge(lifecycle::routes(life.clone()))
         .fallback_service(ServeDir::new(root))
         .layer(middleware::from_fn_with_state(life, lifecycle::track))

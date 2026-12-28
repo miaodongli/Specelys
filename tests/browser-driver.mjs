@@ -117,6 +117,9 @@ export async function run(check) {
       }
       await p.locator('.home .composer').waitFor()
       await button(p, '设置').waitFor()
+      // A newly navigated window renders controls before its library and
+      // selected project arrive. Exercise the real, enabled navigation.
+      await p.getByRole('button', { name: '设置', exact: true, disabled: false }).waitFor()
     }
     page = await ctx.newPage()
     await visit(page)
@@ -128,15 +131,15 @@ export async function run(check) {
     const connect = async (provider = 'DeepSeek API') => {
       await btn('设置').click()
       await btn('模型').click()
-      await btn('添加模型提供商').click()
-      await page.getByRole('searchbox', { name: '搜索模型提供商' }).fill(provider)
+      await btn('添加供应商').click()
+      await page.getByRole('searchbox', { name: '搜索供应商' }).fill(provider)
       await btn(provider).click()
       await page.getByLabel('API 密钥', { exact: true }).fill('sps-local-fixture')
       await btn('保存并使用').click()
       await page
-        .locator('[data-service]')
+        .locator('[data-service][data-connected="true"]')
         .filter({ hasText: provider })
-        .getByText('密钥已保存', { exact: true })
+        .getByRole('button', { name: '更换并使用' })
         .waitFor()
       await btn('关闭').click()
     }
@@ -189,6 +192,12 @@ export async function run(check) {
     if (page && !page.isClosed()) {
       console.error((await page.locator('body').innerText()).slice(-700))
       await page.screenshot({ path: join(dir, 'failure.png') }).catch(() => {})
+      for (const [index, other] of page.context().pages().entries()) {
+        if (other !== page && !other.isClosed() && other.url().startsWith('http://127.0.0.1:'))
+          await other
+            .screenshot({ path: join(dir, 'failure-other-' + index + '.png') })
+            .catch(() => {})
+      }
     }
     throw e
   } finally {

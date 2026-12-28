@@ -13,7 +13,7 @@ import {
   CircleNotch,
 } from '@phosphor-icons/react'
 import { Dialog } from './Panels'
-import { PluginIcon } from './Marketplace'
+import { PluginIcon } from './PluginIcon'
 import type { Plugin } from './plugins'
 import type { Project } from './library'
 import type { Desk, Prompt } from './desk'
@@ -74,15 +74,12 @@ export function Workbench({
                   <PluginIcon id={p.id} />
                   <span>
                     <strong>{p.name}</strong>
-                    <small>
-                      {slot
-                        ? (slot.running.size
-                            ? '计算中 · '
-                            : slot.snapshot.dirty
-                              ? '未保存 · '
-                              : '') + slot.snapshot.name
-                        : '打开工作台'}
-                    </small>
+                    {slot && (
+                      <small>
+                        {slot.running.size ? '计算中 · ' : slot.snapshot.dirty ? '未保存 · ' : ''}
+                        {slot.snapshot.name}
+                      </small>
+                    )}
                   </span>
                   <ArrowUpRight />
                 </button>
@@ -95,16 +92,12 @@ export function Workbench({
                 </i>
                 <span>
                   <strong>添加工具</strong>
-                  <small>从插件市场安装</small>
                 </span>
               </button>
             )}
             {loading && <span>正在读取工具列表…</span>}
           </div>
         </section>
-        {!loading && !entries.length && (
-          <p className="wb-hint">还没有启用的插件。可从市场安装，或导入可信的离线包。</p>
-        )}
       </div>
     </main>
   )
@@ -162,7 +155,11 @@ export function Frames({
               onClick={() => desk.select(slot)}
               title={slot.snapshot.name}
             >
-              {!!slot.running.size && <CircleNotch className="spin" />}
+              {slot.running.size ? (
+                <CircleNotch className="spin" />
+              ) : (
+                <PluginIcon id={slot.plugin.id} />
+              )}
               {slot.plugin.name}
               {slot.snapshot.dirty && (
                 <span role="img" aria-label="未保存">

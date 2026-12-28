@@ -7,6 +7,8 @@ import { createServer } from 'node:http'
 import {
   copyFileSync,
   mkdirSync,
+  renameSync,
+  rmSync,
   readFileSync,
   writeFileSync,
   realpathSync,
@@ -21,7 +23,9 @@ const entry = realpathSync(cli)
 const binary = dirname(entry)
 const version = JSON.parse(readFileSync(join(binary, '../package.json'))).version
 assert(readFileSync(join(binary, 'sps-server')).includes('SPS_TEST_RESPONSES_URL'))
-assert(readFileSync(join(binary, '../agent/runtime.mjs'), 'utf8').includes('sps-local-fixture'))
+assert(
+  readFileSync(join(binary, '../agent/codex/runtime.mjs'), 'utf8').includes('sps-local-fixture'),
+)
 const local = join(process.cwd(), '.sps-test')
 mkdirSync(local, { recursive: true, mode: 0o700 })
 const home = mkdtempSync(join(local, 'browser-'))
@@ -40,7 +44,9 @@ let observation,
   count = 0,
   waiting,
   app,
-  stopping = false
+  stopping = false,
+  offline = false,
+  generatedTree
 const fixture = createServer(async (req, res) => {
   try {
     assert.equal(req.headers.authorization, 'Bearer sps-local-fixture')
@@ -59,6 +65,7 @@ const fixture = createServer(async (req, res) => {
     assert(req.url.endsWith('/responses'))
     let raw = ''
     for await (const bytes of req) raw += bytes
+    if (offline) return res.destroy()
     const body = JSON.parse(raw)
     const step = queue.shift()
     assert(step, 'Unexpected model call')
@@ -76,6 +83,15 @@ const fixture = createServer(async (req, res) => {
       tool: step.name || 'answer',
     })
     writeFileSync(join(home, 'request-' + n + '.json'), JSON.stringify(body))
+    if (step.httpError) {
+      res.writeHead(step.httpError, { 'content-type': 'application/json' })
+      res.end(
+        JSON.stringify({
+          error: { type: 'invalid_request_error', message: 'PROVIDER_BODY_MUST_STAY_LOCAL' },
+        }),
+      )
+      return
+    }
     if (step.args?.params?.resultId === '@last')
       step.args.params.resultId = JSON.parse(last.output).resultId
     if (step.hold) {
@@ -107,7 +123,10 @@ const fixture = createServer(async (req, res) => {
       { type: 'response.created', response: { id, status: 'in_progress' } },
       { type: 'response.output_item.added', output_index: 0, item },
       { type: 'response.output_item.done', output_index: 0, item },
-      { type: 'response.completed', response: { id, status: 'completed', output: [item] } },
+      {
+        type: 'response.completed',
+        response: { id, status: 'completed', output: [item], usage: step.usage },
+      },
     ])
       res.write('data: ' + JSON.stringify(value) + '\n\n')
     res.end()
@@ -130,6 +149,34 @@ input.on('line', (line) => {
     event({ type: 'observing' })
   }
   if (message.workers) event({ type: 'workers', ...observation() })
+  if (message.preparation) {
+    // Use the real projector and a private fixture. No sleep or delay hook in SPS.
+    const tree = join(project, 'many-files')
+    if (message.preparation === 'slow') {
+      mkdirSync(tree)
+      generatedTree = tree
+      for (let i = 0; i < 160; i++) {
+        const dir = join(tree, String(i))
+        mkdirSync(dir, { recursive: true })
+        for (let j = 0; j < 100; j++) writeFileSync(join(dir, j + '.py'), '# generated helper\n')
+      }
+    } else if (message.preparation === 'exclude') {
+      renameSync(tree, join(project, 'node_modules'))
+      generatedTree = join(project, 'node_modules')
+      const dir = join(project, 'local')
+      mkdirSync(dir)
+      writeFileSync(join(dir, 'pyvenv.cfg'), 'home = test')
+      writeFileSync(join(dir, 'helper.py'), 'DEPENDENCY_NEVER_VISIBLE')
+      writeFileSync(join(project, 'raw.vms'), 'SCIENCE_NEVER_VISIBLE')
+      writeFileSync(join(project, 'ordinary.md'), '1.2,3.4\n5.6,7.8\nSCIENCE_NEVER_VISIBLE')
+      writeFileSync(join(project, 'escaped.md'), '1.2,3.4\\n5.6,7.8\\nSCIENCE_NEVER_VISIBLE')
+    }
+    event({ type: 'prepared' })
+  }
+  if (message.offline) {
+    offline = true
+    event({ type: 'offline' })
+  }
   if (message.queue) {
     queue.push(...message.queue)
     event({ type: 'queued' })
@@ -170,6 +217,14 @@ do {
     await delay(180)
   }
 } while (!stopping)
+// Only the synthetic dependency tree belongs to this pressure test.
+if (generatedTree) {
+  assert.equal(realpathSync(generatedTree), generatedTree)
+  assert.equal(dirname(generatedTree), project)
+  assert.equal(dirname(project), home)
+  assert.equal(dirname(home), local)
+  rmSync(generatedTree, { recursive: true })
+}
 fixture.close()
 fixture.closeAllConnections()
 input.close()

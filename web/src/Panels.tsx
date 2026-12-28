@@ -1,5 +1,14 @@
 import { useEffect, useRef, type ReactNode } from 'react'
-import { X } from '@phosphor-icons/react'
+import {
+  CaretRight,
+  Chats,
+  Folder,
+  Notebook,
+  Sliders,
+  ShieldCheck,
+  SquaresFour,
+  X,
+} from '@phosphor-icons/react'
 export function Dialog({
   close,
   title,
@@ -43,57 +52,89 @@ export function Dialog({
     </dialog>
   )
 }
-export function DataScope({ close, folder }: { close: () => void; folder?: string }) {
+function Topic({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
   return (
-    <Dialog title="数据与权限" close={close}>
-      <h3 className="shell-help">{folder ? '项目文件夹' : '临时工作区'}</h3>
-      {folder ? (
-        <p>
-          <code className="scope-path">{folder}</code>
-          Shell 可以在 <code>/work</code> 中读写普通代码和文档。任务完成后，改动会写回项目。
-        </p>
-      ) : (
-        <p>
-          Shell 使用临时目录 <code>/work</code>。会话进程释放后，临时文件会清空。
-        </p>
-      )}
-      <h3>仅在本机处理</h3>
-      <p>
-        科研原件和逐点数据由本机插件处理，Shell
-        无法直接读取。文件类型不明确时，助手会询问你。空闲时手动操作不会调用模型。
-      </p>
-      <h3>发送给云端模型</h3>
-      <p>
-        消息、普通文件的命令输出、文件名与类型提示、处理参数和你要求的分析结果可能发给云端模型。请勿在消息或普通文档中放入原始读数或密钥。
-      </p>
-    </Dialog>
+    <details name="help-topic">
+      <summary>
+        {icon}
+        <span>{title}</span>
+        <CaretRight />
+      </summary>
+      <div>{children}</div>
+    </details>
   )
 }
 
-export function Help({ close }: { close: () => void }) {
+export function Help({ close, folder }: { close: () => void; folder?: string }) {
   return (
-    <Dialog title="使用说明" close={close}>
-      <h3>项目与对话</h3>
-      <p>
-        点左上角项目名切换目录或新建对话，点对话标题改名。输入框右下角可一起选择模型和推理强度。
-        Shift + Enter 换行。编辑消息或重新生成会新建分支，保留原对话，不回退项目文件。
-      </p>
-      <h3>查看项目文件</h3>
-      <p>
-        点右上角文件夹浏览当前项目，也可以点回复里的文件链接。点“定位”会在所在文件夹标出它。
-        普通文本、图片和独立 HTML 支持本机预览，预览上限 16 MB，下载上限 100 MB。 HTML
-        在隔离窗口内运行，依赖外部资源的页面可能显示不全。
-      </p>
-      <h3>工作台</h3>
-      <p>
-        按需安装插件。每个插件在当前项目中打开一份工程，切换对话不会关闭它。你和 Agent
-        可以在同一份工程中接着操作。
-      </p>
-      <h3>保存与退出</h3>
-      <p>
-        请在插件内保存或委托 Agent
-        保存。工程不会随对话自动保存。停用或卸载后，文件仍在原处，重新启用对应插件即可打开。
-      </p>
+    <Dialog title="帮助" close={close}>
+      <div className="help-topics">
+        <Topic title="项目与对话" icon={<Chats />}>
+          <p>点左上角的项目名切换项目或新建对话，点对话标题改名。按 Shift + Enter 换行。</p>
+          <p>编辑消息或重新生成会新建分支，保留原对话。项目文件和工作台保持当前状态。</p>
+        </Topic>
+        <Topic title="模型与用量" icon={<Sliders />}>
+          <p>
+            点输入框右下角的模型名，先选供应商，再选型号。支持调节推理强度的模型会显示滑杆。切换模型后，旧消息仍然可见，后续请求从新的上下文开始。
+          </p>
+          <p>在「设置 → 模型」中添加或管理连接。部分服务会在首次发送时验证密钥和型号权限。</p>
+          <p>
+            如果供应商返回了用量，可在「研究记录 → 课题与任务 →
+            上轮用量」中查看。实际费用以供应商账单为准。
+          </p>
+        </Topic>
+        <Topic title="研究记忆与引用" icon={<Notebook />}>
+          <p>
+            在对话中说出研究目的和实验条件，助手会按需整理。在「研究记录」里可以补充、纠正或撤销记录。
+          </p>
+          <p>
+            关联课题只整理对话关系。要共享某条记录，在来源对话中展开它，点「授权」选择接收方和范围。接收方在「获准引用」中查看当前账号和模型可用的记录。
+          </p>
+          <p>
+            撤回后，历史回复仍可见，模型不能再通过该授权引用原记录。暂停、结束或归档任务会保留记录并停止共享，重新激活会恢复有效授权。
+          </p>
+          <p>清空近期问答会保留聊天显示和研究记录。已发出的请求无法撤回。</p>
+        </Topic>
+        <Topic title="工作台与插件" icon={<SquaresFour />}>
+          <p>
+            在插件市场安装工具，也可导入可信的离线包。每个工具在同一项目内打开一份工程，你和 Agent
+            共用当前内容。切换对话会保留工作台。
+          </p>
+          <p>
+            在插件中保存工程，或明确委托 Agent
+            保存。对话不会自动保存工程。停用或卸载插件后，文件留在原处，重新启用兼容版本即可打开。
+          </p>
+        </Topic>
+        <Topic title="文件与预览" icon={<Folder />}>
+          <p>点右上角的文件夹浏览项目，也可以点回复里的文件链接。点「定位」查看文件所在位置。</p>
+          <p>
+            普通文本、图片和独立 HTML 支持本机预览。预览上限 16 MB，下载上限 100 MB。HTML
+            在隔离窗口中运行，依赖外部资源的页面可能显示不全。
+          </p>
+        </Topic>
+        <Topic title="数据与权限" icon={<ShieldCheck />}>
+          <h3>{folder ? '当前项目' : '临时工作区'}</h3>
+          {folder ? (
+            <p>
+              <code className="scope-path">{folder}</code>
+              Shell 可以在 <code>/work</code> 读写普通代码和文档。任务完成后，改动会写回项目。
+            </p>
+          ) : (
+            <p>
+              Shell 使用临时目录 <code>/work</code>。会话进程释放后，临时文件会清空。
+            </p>
+          )}
+          <h3>本机处理</h3>
+          <p>
+            科研原件和逐点数据由本机插件处理，Shell
+            无法直接读取。文件类型不明确时，助手会询问你。空闲时手动操作不会调用模型。
+          </p>
+          <h3>发送给云端模型</h3>
+          <p>
+            消息、普通文件的命令输出、文件名与类型提示、处理参数、获准的研究记录和你要求的分析结果可能随请求发送。请勿在消息或普通文档中放入原始读数或密钥。
+          </p>
+        </Topic>
+      </div>
     </Dialog>
   )
 }

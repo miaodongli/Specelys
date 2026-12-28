@@ -1,73 +1,43 @@
-import { messagesForCore, remember, verifyWorkFd, protectedProjectPaths } from './library.mjs'
+import { enabled } from './research/records.mjs'
+import { fingerprint } from './research/evidence.mjs'
+import { restricted } from './research/view.mjs'
+import { researchTool, researchInstructions } from './research/tool.mjs'
+import {
+  activeContext,
+  researchCall,
+  safePair,
+  researchEvidence,
+  remember,
+  verifyWorkFd,
+  protectedProjectPaths,
+} from './library.mjs'
 import { privateOperation, localOnly } from './release.mjs'
 import { needsClarification } from './identify.mjs'
 import { ProjectView } from './project-view.mjs'
 import { randomUUID } from 'node:crypto'
 import { Workspace, chunkSize, failure } from './artifacts.mjs'
+
+import { PublicError, preparationError } from './errors.mjs'
 import {
-  Runtime,
-  PublicError,
+  newTransport,
+  CodexThread,
+  turnReasoning,
   settings,
-  safeError,
   loginError,
   hasLogin,
-  apiReasoning,
-} from './runtime.mjs'
+} from './codex/index.mjs'
 import { allowed, checkText, tools, instructions, makePrompt, receipt } from './contract.mjs'
-
-const dynamicTools = tools.map(({ name, description, parameters }) => ({
-  type: 'function',
-  name,
-  description,
-  inputSchema: parameters,
-}))
-const textInput = (text) => [{ type: 'text', text }]
-const unavailable = { code: -32601, message: 'Unavailable for this session' }
-const statusText = {
-  commandExecution: '正在会话工作区执行命令',
-  fileChange: '正在更新会话工作区文件',
-  reasoning: '正在分析',
-  webSearch: '正在搜索公开资料',
-  contextCompaction: '正在整理会话上下文',
-}
 export const publicMessage = (error) =>
-  error instanceof PublicError ? error.message : 'Agent 连接异常，请检查服务选择后重试。'
-
-// 0.180.0 rewrites ultra and persistent into other modes. Only literal
-// Responses effort values from the trusted, model-specific catalog are allowed.
-const fixedEfforts = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
-function turnReasoning(config, context, effort, previousOverride, model) {
-  const fallback = apiReasoning(config.provider, config.model)
-  const capabilities = Array.isArray(context.efforts) ? context : fallback
-  const supported = (level) => fixedEfforts.has(level) && capabilities.efforts.includes(level)
-  if (effort !== undefined && effort !== null && effort !== '') {
-    if (!supported(effort))
-      throw new PublicError('当前模型不支持此推理强度，请使用默认值或刷新模型列表。')
-    return { effort }
-  }
-  const preferred = capabilities.defaultEffort
-  const updatedDefault = config.provider !== 'codex' && preferred !== fallback.defaultEffort
-  if (supported(preferred) && (previousOverride || updatedDefault)) return { effort: preferred }
-  if (!previousOverride) return {}
-  // turn/start omitting effort (or sending null) keeps the previous override.
-  // Clear it in the existing thread if no catalog default is available.
-  return {
-    collaborationMode: {
-      mode: 'default',
-      settings: { model, reasoning_effort: null, developer_instructions: null },
-    },
-  }
-}
+  error instanceof PublicError ? error.message : '本机 Agent 处理任务时出错，请重试。'
 
 // One instance per UI conversation. Only Core can request inference or schedule a follow-up.
 // This transport pairs server requests with workbench results, never executes assistant prose.
 export class Session {
-  constructor(emit, create = (config) => new Runtime(config), logged = hasLogin) {
+  constructor(emit, create = newTransport, logged = hasLogin) {
     this.emit = emit
     this.create = create
     this.logged = logged
     this.pending = new Map()
-    this.seen = new Set()
     this.transfers = Promise.resolve()
   }
   async turn(request, context = {}) {
@@ -83,33 +53,56 @@ export class Session {
     ) {
       throw new PublicError('连接已更换，请新建会话后重试。')
     }
-    const reasoning = turnReasoning(config, context, request.effort, this.manualEffort, this.model)
-    if (this.view) this.view.refresh(context.localOutputs)
-    if (!this.workspace && !this.runtime) {
-      if (config.provider === 'codex' && !this.logged()) throw new PublicError(loginError)
-      this.context = context
-      this.config = config
-      const work = context.work || process.env.SPS_SESSION_WORK
-      try {
+    const research = context.research && enabled(context.research)
+    const boardKey = fingerprint(request.state)
+    if (
+      this.thread &&
+      (context.scope !== this.context?.scope ||
+        (context.research &&
+          (!research ||
+            boardKey !== this.boardKey ||
+            this.context.research?.expiry !== context.research.expiry)))
+    ) {
+      this.resetThread()
+      this.question = undefined
+    }
+    this.boardKey = boardKey
+    if (context.layers)
+      text = JSON.stringify({
+        context: research ? { memory: 'active', ...context.layers } : context.layers,
+        ...JSON.parse(text),
+      })
+    if (config.key && text.includes(config.key)) throw new PublicError('研究背景含有密钥，未发送。')
+    if (this.config && !context.baseUrl && this.context?.baseUrl)
+      context.baseUrl = this.context.baseUrl
+    this.context = context
+    const reasoning = turnReasoning(config, context, request.effort, this.thread)
+    if (!this.workspace && !this.thread && config.provider === 'codex' && !this.logged())
+      throw new PublicError(loginError)
+    if (context.work) this.emit({ kind: 'workspace', active: true })
+    try {
+      if (!this.workspace && !this.thread) {
+        this.config = config
+        const work = context.work || process.env.SPS_SESSION_WORK
         if (work) {
           this.workspace = new Workspace(work)
           if (context.work) {
-            verifyWorkFd(work, context.workIdentity, this.workspace.fd)
-            this.workspace.protect(protectedProjectPaths(work))
             const check = () => verifyWorkFd(work, context.workIdentity, this.workspace.fd)
+            check()
+            this.workspace.protect(protectedProjectPaths(work))
             this.view = new ProjectView(this.workspace, check, process.env.SPS_SESSION_WORK)
-            this.view.refresh(context.localOutputs)
           }
         }
-      } catch (error) {
-        this.view?.close()
-        this.workspace?.close()
-        this.view = undefined
-        this.workspace = undefined
-        if (error instanceof PublicError) throw error
-        throw new PublicError('无法打开会话工作区，请检查当前项目或重新启动会话。')
       }
+      this.view?.refresh(context.localOutputs)
+    } catch (error) {
+      // A partially rebuilt projection must not survive into another turn.
+      this.close()
+      this.view = undefined
+      this.workspace = undefined
+      throw preparationError(error)
     }
+    if (context.work) this.emit({ kind: 'workspace', active: false })
     let prior
     if (this.view) {
       const accepted = this.view.affirm(request.text, JSON.parse(text).workbench.plugins)
@@ -138,204 +131,147 @@ export class Session {
       if (inputs.length)
         text = JSON.stringify({ ...JSON.parse(text), previousRequest: prior, localInputs: inputs })
     }
-    if (!this.runtime) {
-      this.runtime = this.create({
+
+    if (!this.thread) {
+      const runtime = this.create({
         ...config,
         // Fail closed. The local project descriptor is never a fallback.
         workFd: context.work ? this.view.shell.fd : this.workspace?.fd,
         ...(this.context.baseUrl ? { baseUrl: this.context.baseUrl } : {}),
       })
-      const runtime = this.runtime
-      runtime.on('event', (msg) => this.event(msg))
-      runtime.on('closed', () => {
-        this.view?.close()
-        this.workspace?.close()
-        this.finish('error', '本机 Agent 进程已断开，工作台操作已保留。')
+
+      const thread = new CodexThread(runtime, config, (event) => {
+        if (this.thread === thread) this.event(event)
       })
-      await runtime.start()
-      if (config.provider === 'codex') {
-        const account = await runtime.rpc('account/read', { refreshToken: false })
-        if (account?.account?.type !== 'chatgpt') throw new PublicError(loginError)
-      }
-      const modelProvider = config.provider === 'codex' ? 'openai' : config.provider + '_api'
-      const thread = await runtime.rpc('thread/start', {
-        modelProvider,
-        model: config.model,
-        ephemeral: true,
-        cwd: '/work',
-        developerInstructions:
+      this.thread = thread
+      await this.thread.open({
+        instructions:
+          (research ? researchInstructions + '\n' : '') +
           instructions +
           (context.work
             ? '\n当前已选择项目。/work 是普通源码与文档的隔离工作副本，允许命令、读取、编辑，改动提交回项目。原始数据不在副本中。通过 plugin_discover 的 inputs=true 看本地识别结果。用 plugin_call 的 files 传项目相对路径给本机插件，无须也不得用命令读取、提取或重建原始文件。tier 1 按格式选择，tier 2 为元数据线索，冲突或 tier 3 未确认时直接问用户类型和列含义，不要试读或尝试多个插件。'
             : '\n当前未选择项目，/work 是本轮会话的临时目录，释放后不保留。'),
-        dynamicTools,
+
+        tools: research ? [...tools, researchTool] : tools,
+        history: context.pairs,
       })
-      if (
-        thread.modelProvider !== modelProvider ||
-        !thread.thread?.id ||
-        (thread.cwd != null && thread.cwd !== '/work') ||
-        (config.model && thread.model !== config.model) ||
-        thread.sandbox?.type !== 'workspaceWrite' ||
-        thread.sandbox.networkAccess !== false
-      ) {
-        throw new PublicError('未能核实模型或工作区权限，本轮未发送。')
-      }
-      this.threadId = thread.thread.id
-      this.model = thread.model
-      const items = messagesForCore(context)
-      if (items.length) {
-        await runtime.rpc('thread/inject_items', { threadId: this.threadId, items })
-        this.emit({ kind: 'progress', text: '已恢复同一模型的近期对话' })
-      }
     }
+    if (!activeContext(context)) {
+      this.resetThread()
+      throw new PublicError('本轮研究授权已变化，请重新发送。')
+    }
+    const records = Object.values(context.layers ?? {})
+      .filter(Array.isArray)
+      .flat()
     this.active = {
-      id: null,
-      last: '',
-      summary: '',
-      early: [],
+      seen: new Set(records.filter((x) => x.text && !x.access).map((x) => x.id)),
+      noteCalls: 0,
+      state: request.state,
+      exposed: records.some(restricted),
+      recorded: records.length > 0,
       prompts: [...(prior ? [prior] : []), checkText(request.text)],
       transfers: new AbortController(),
     }
-    const { turn } = await this.runtime.rpc('turn/start', {
-      threadId: this.threadId,
-      input: textInput(text),
-      ...reasoning,
-    })
-    this.manualEffort = Boolean(request.effort)
-    if (!turn?.id) throw new PublicError('无法识别模型轮次。')
-    if (!this.active) return
-    this.active.id = turn.id
-    for (const msg of this.active.early.splice(0)) this.event(msg)
+
+    this.expire()
+    await this.thread.start(text, reasoning)
   }
-  async steer(text) {
-    const id = this.active?.id
-    if (!id || (this.config.key && text.includes(this.config.key))) return false
-    const r = await this.runtime.rpc('turn/steer', {
-      threadId: this.threadId,
-      expectedTurnId: id,
-      input: textInput(checkText(text)),
-    })
-    if (r?.turnId === id && this.active?.id === id) this.active.prompts.push(checkText(text))
-    return r?.turnId === id
+  resetThread() {
+    const old = this.thread
+    this.thread = undefined
+    old?.close()
   }
-  reject(id) {
-    this.runtime.send({ id, error: unavailable })
+  expire() {
+    const until = this.context?.research?.expiry
+    if (!until || !this.active) return
+    const left = until - Date.now()
+    if (left > 0) {
+      this.active.timer = setTimeout(() => this.expire(), Math.min(2147483647, left)).unref()
+    } else this.finish('error', '研究记录的授权已到期。本轮已停止，请重新发送。')
   }
-  event(msg) {
-    const { id, method, params: p } = msg
-    if (id != null && method !== 'item/tool/call') {
-      // Only workbench calls have a client handler. No sandbox escalation is automatic.
-      this.reject(id)
-      return
-    }
+  async steer(text, notice = false) {
     const active = this.active
-    if (!active || p?.threadId !== this.threadId) {
-      if (id != null) this.reject(id)
+    if (!active || (this.config.key && text.includes(this.config.key))) return false
+    if (!activeContext(this.context)) return false
+    const update = notice ? JSON.stringify({ workbenchEvent: checkText(text) }) : checkText(text)
+    if (!(await this.thread.steer(update)) || this.active !== active) return false
+    if (notice) {
+      active.exposed = true
+      active.state = undefined
+    } else active.prompts.push(update)
+    return true
+  }
+  event(event) {
+    if (event.kind === 'disconnected') {
+      this.view?.close()
+      this.workspace?.close()
+      this.finish('error', '本机 Agent 进程已断开，工作台操作已保留。')
       return
     }
-    if (!active.id) {
-      active.early.push(msg)
+    if (event.kind === 'answer' || event.kind === 'error')
+      return this.finish(event.kind, event.text)
+    if (event.kind === 'workspaceChanged') {
+      if (this.active) this.active.changed = true
       return
     }
-    if ((p.turnId || p.turn?.id) !== active.id) {
-      if (id != null) this.reject(id)
+    if (event.kind !== 'tool') return this.emit(event)
+    const { id, tool, args } = event
+    const active = this.active
+    if (!active) return this.thread.reject(id)
+    if (!activeContext(this.context))
+      return this.finish('error', '研究记录或授权已更新，本轮已停止。')
+    if (tool === 'research' && this.context.research) {
+      active.noteCalls++
+      const output = researchCall(this.context, active, args)
+      if (output.ok) {
+        active.recorded = true
+        if (active.retire?.length) {
+          this.emit({ kind: 'retire', chats: active.retire })
+          active.retire = null
+        }
+      }
+      if (args?.action === 'write' || args?.action === 'review') {
+        const count = output.ok
+          ? output.records.reduce((n, r) => n + 1 + (r.kept?.length ?? 0), 0)
+          : 0
+        const saved = count ? '已整理 ' + count + ' 条研究记录' : '未更新研究记录'
+        const refused = output.declined?.length
+        const warning = refused
+          ? '，' + refused + ' 条未写入，请核对来源和版本。'
+          : !output.ok
+            ? '，请检查权限和记录状态。'
+            : ''
+        this.emit({ kind: 'research', text: saved + warning, warning: !!warning })
+      }
+      return this.thread.respond(id, output)
+    }
+    const generated = tool === 'plugin_call' && args && Object.hasOwn(args, 'files')
+    if (!allowed(tool, args)) {
+      if (!generated) return this.thread.reject(id)
+      return this.thread.respond(id, failure('invalid_files'))
+    }
+    if (tool === 'plugin_call' && privateOperation(args))
+      return this.thread.respond(id, localOnly())
+    if (tool === 'plugin_discover' && args.inputs === true) {
+      return this.thread.respond(id, this.view?.catalog(args.offset) ?? failure('no_project'))
+    }
+    if (generated) {
+      // Only one bounded batch is buffered at a time, even for parallel Core calls.
+      this.transfers = this.transfers
+        .then(() => this.deliver(active, id, args))
+        .catch(() => {
+          if (this.active === active) this.finish('error', '本机工作台传输中断，未确认操作结果。')
+        })
       return
     }
-    if (method === 'item/completed' && ['commandExecution', 'fileChange'].includes(p.item?.type))
-      active.changed = true
-    if (method === 'item/tool/call' && id != null) {
-      const token = JSON.stringify([active.id, p.callId])
-      if (p.namespace != null || typeof p.callId !== 'string' || !p.callId || this.seen.has(token))
-        return this.reject(id)
-      this.seen.add(token)
-      const generated =
-        p.tool === 'plugin_call' && p.arguments && Object.hasOwn(p.arguments, 'files')
-      if (!allowed(p.tool, p.arguments)) {
-        if (!generated) return this.reject(id)
-        return this.respond(id, failure('invalid_files'))
-      }
-      if (p.tool === 'plugin_call' && privateOperation(p.arguments))
-        return this.respond(id, localOnly())
-      if (p.tool === 'plugin_discover' && p.arguments.inputs === true) {
-        return this.respond(id, this.view?.catalog(p.arguments.offset) ?? failure('no_project'))
-      }
-      if (generated) {
-        // Only one bounded batch is buffered at a time, even for parallel Core calls.
-        this.transfers = this.transfers
-          .then(() => this.deliver(active, id, p.arguments))
-          .catch(() => {
-            if (this.active === active) this.finish('error', '本机工作台传输中断，未确认操作结果。')
-          })
-        return
-      }
-      const reportId = randomUUID()
-      this.pending.set(reportId, { rpcId: id, tool: p.tool, args: p.arguments })
-      this.emit({ kind: 'call', id: reportId, tool: p.tool, args: p.arguments })
-    } else if (method === 'item/started' && Object.hasOwn(statusText, p.item?.type)) {
-      this.emit({ kind: 'progress', text: statusText[p.item.type] })
-    } else if (method === 'item/completed' && p.item?.type === 'commandExecution') {
-      const { command, aggregatedOutput, exitCode, status } = p.item
-      const clean = (s) =>
-        String(s ?? '')
-          .replace(/\u001b\[[\d;]*[a-zA-Z]/g, '')
-          .replace(/\bsk-[a-zA-Z0-9_-]{12,}/g, '[已隐藏]')
-          .trim()
-      let output = clean(aggregatedOutput)
-      if (output.length > 6000)
-        output = output.slice(0, 3000) + '\n…中间输出已省略…\n' + output.slice(-3000)
-      const code =
-        exitCode == null ? (status === 'inProgress' ? '仍在运行' : '已结束') : '退出码 ' + exitCode
-      this.emit({
-        kind: 'shell',
-        text: ['$ ' + clean(command).slice(0, 2000), output, code].filter(Boolean).join('\n'),
-      })
-    } else if (
-      method === 'item/reasoning/summaryTextDelta' &&
-      typeof p.delta === 'string' &&
-      ['openai', 'codex'].includes(this.config.provider)
-    ) {
-      // Only the public summary channel. Never forward raw reasoning events,
-      // encrypted items, or a provider's internal reasoning_content.
-      const part = p.delta.slice(0, Math.max(0, 12000 - active.summary.length))
-      if (part) {
-        active.summary += part
-        this.emit({ kind: 'summaryDelta', text: part })
-      }
-    } else if (
-      method === 'item/completed' &&
-      p.item?.type === 'reasoning' &&
-      ['openai', 'codex'].includes(this.config.provider)
-    ) {
-      const lines = Array.isArray(p.item.summary)
-        ? p.item.summary.filter((line) => typeof line === 'string')
-        : []
-      const text = (lines.join('\n\n').trim() || active.summary.trim()).slice(0, 12000)
-      active.summary = ''
-      if (text) this.emit({ kind: 'summary', text })
-    } else if (method === 'item/agentMessage/delta' && typeof p.delta === 'string') {
-      this.emit({ kind: 'delta', text: p.delta })
-    } else if (
-      method === 'item/completed' &&
-      p.item?.type === 'agentMessage' &&
-      typeof p.item.text === 'string'
-    ) {
-      const text = p.item.text.trim()
-      if (p.item.phase === 'commentary') {
-        if (text) this.emit({ kind: 'commentary', text })
-      } else active.last = text
-    } else if (method === 'error' && !p.willRetry) {
-      active.error = safeError(p.error?.message)
-    } else if (method === 'turn/completed') {
-      if (p.turn.status !== 'completed')
-        this.finish('error', active.error || safeError(p.turn.error?.message))
-      else if (!active.last) this.finish('error', '模型没有返回最终答复，请以实际工作台状态为准。')
-      else this.finish('answer', active.last)
-    }
+    const reportId = randomUUID()
+    this.pending.set(reportId, { rpcId: id, tool, args })
+    this.emit({ kind: 'call', id: reportId, tool, args })
   }
   async deliver(active, rpcId, args) {
     const signal = active.transfers.signal
     if (signal.aborted) return
-    if (!this.workspace) return this.respond(rpcId, failure('workspace_unavailable'))
+    if (!this.workspace) return this.thread.respond(rpcId, failure('workspace_unavailable'))
     const origin = this.context.work ? 'project' : 'generated'
     if (this.view && this.active?.changed) this.sync()
     const batch = await this.workspace.collect(
@@ -344,7 +280,7 @@ export class Session {
       this.view ? (path, file) => this.view.authorize(path, file) : undefined,
     )
     if (signal.aborted) return
-    if (!batch.ok) return this.respond(rpcId, batch)
+    if (!batch.ok) return this.thread.respond(rpcId, batch)
     const id = randomUUID()
     for (const [index, file] of batch.files.entries()) {
       for (let offset = 0; offset < file.bytes.length; offset += chunkSize) {
@@ -378,22 +314,25 @@ export class Session {
     const call = this.pending.get(id)
     if (!call) return
     this.pending.delete(id)
+    if (!activeContext(this.context)) return this.finish('error', '研究授权已更换，请重新发送。')
     let output
     try {
       output = receipt(result, call, this.active?.prompts)
     } catch {
       output = { ok: false, code: 'invalid_receipt' }
     }
-    this.respond(call.rpcId, output)
-  }
-  respond(rpcId, output) {
-    this.runtime.send({
-      id: rpcId,
-      result: {
-        success: output.ok,
-        contentItems: [{ type: 'inputText', text: JSON.stringify(output) }],
-      },
-    })
+    if (call.tool === 'plugin_call' && output.ok && this.active) {
+      this.active.exposed = true
+      // Browser document IDs are used locally, never forwarded as receipt fields.
+      if (result?.board) this.active.state = result.board
+      try {
+        const refs = researchEvidence(this.context, this.active.state, call.args.plugin, output)
+        if (refs.length) output.references = refs.slice(0, 24)
+      } catch {
+        this.emit({ kind: 'progress', text: '未能保存证据索引，请在工作台复核。' })
+      }
+    }
+    this.thread.respond(call.rpcId, output)
   }
   sync() {
     if (!this.view || !this.active?.changed) return
@@ -402,6 +341,10 @@ export class Session {
   }
   finish(kind, text) {
     if (!this.active) return
+    if (kind === 'answer' && !activeContext(this.context)) {
+      kind = 'error'
+      text = '研究记录或授权已更新，本轮未沿用。'
+    }
     if (kind === 'answer') {
       try {
         this.sync()
@@ -413,31 +356,36 @@ export class Session {
             : '工作副本未能完整写回项目。请检查文件路径、修改权限或外部修改。'
       }
     }
+    const reset =
+      kind !== 'answer' ||
+      !safePair({ prompts: this.active.prompts, answer: text }) ||
+      this.active.revised ||
+      this.active.exposed ||
+      (this.context?.research && !enabled(this.context.research))
     if (kind === 'answer') {
       try {
-        remember(this.context, this.active.prompts, text)
+        remember(this.context, this.active.prompts, text, !this.active.recorded, {
+          skip: reset,
+          meter: this.thread?.meter,
+          tools: this.active.noteCalls,
+        })
       } catch {
         this.emit({ kind: 'progress', text: '保存推理上下文失败，重开时请核对历史记录。' })
       }
     }
+    clearTimeout(this.active?.timer)
     this.active?.transfers.abort()
     this.active = null
     this.pending.clear()
-    this.seen.clear()
+    if (reset) this.resetThread()
     this.emit({ kind, text })
   }
   close() {
-    if (this.active?.id)
-      this.runtime.send({
-        id: -1,
-        method: 'turn/interrupt',
-        params: { threadId: this.threadId, turnId: this.active.id },
-      })
+    clearTimeout(this.active?.timer)
     this.active?.transfers.abort()
     this.active = null
     this.pending.clear()
-    this.seen.clear()
-    this.runtime?.stop()
+    this.resetThread()
     this.view?.close()
     this.workspace?.close()
   }

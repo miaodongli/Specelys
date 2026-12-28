@@ -48,3 +48,6 @@ __pycache__/
 *.tar.gz
 *.tar.zst
 *.zip
+
+# 本机 Core 候选、校验缓存与回退槽。发行内容由 package.json 单独列出。
+/.sps-core/

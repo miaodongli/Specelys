@@ -1,4 +1,5 @@
-//! Browser leases and a same-user command socket. No HTTP request can stop SPS.
+//! Browser leases and the control protocol. Only authenticated local peers can stop SPS.
+use crate::platform::{ControlListener, launcher_disconnected};
 use axum::{
     Router,
     body::Body,
@@ -12,20 +13,17 @@ use futures_util::{StreamExt, stream};
 use serde_json::json;
 use std::{
     convert::Infallible,
-    fs, io,
-    os::fd::AsFd,
-    os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt},
-    path::PathBuf,
+    io,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    net::{UnixListener, UnixStream},
     time::{interval, timeout},
 };
 
-const GRACE: Duration = Duration::from_secs(10);
+// Longer than the browser reconnect delay, short enough for an unattended launcher.
+const GRACE: Duration = Duration::from_secs(3);
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Default)]
@@ -94,7 +92,7 @@ pub fn routes(life: Lifecycle) -> Router {
 
 async fn attach(State(life): State<Lifecycle>) -> Result<Body, StatusCode> {
     let tab = life.acquire(true)?;
-    let ticks = interval(Duration::from_secs(5));
+    let ticks = interval(Duration::from_secs(1));
     Ok(Body::from_stream(stream::unfold(
         (tab, ticks),
         |(tab, mut ticks)| async move {
@@ -121,55 +119,15 @@ pub async fn track(State(life): State<Lifecycle>, req: Request, next: Next) -> R
     })
 }
 
-// The CLI owns the only writer of this otherwise unused pipe. No polling of
-// PIDs or user terminal input, and no extra thread to keep the runtime alive.
-async fn launcher_disconnected() -> io::Result<()> {
-    if std::env::var("SPS_WATCH_LAUNCHER").as_deref() != Ok("1") {
-        return std::future::pending().await;
-    }
-    // Node's child_process uses a socket pair for stdio pipes on Linux.
-    let fd = io::stdin().as_fd().try_clone_to_owned()?;
-    let pipe = std::os::unix::net::UnixStream::from(fd);
-    pipe.set_nonblocking(true)?;
-    UnixStream::from_std(pipe)?.readable().await
-}
-
 pub struct Control {
-    listener: UnixListener,
-    path: PathBuf,
-    ino: u64,
-    uid: u32,
+    listener: ControlListener,
     port: u16,
 }
 
 impl Control {
-    // Called only after exclusive TCP bind. A leftover socket for this port
-    // can then be reclaimed after a crash, without probing any other service.
     pub fn bind(port: u16) -> io::Result<Self> {
-        let uid = fs::metadata("/proc/self")?.uid();
-        let dir = PathBuf::from(format!("/tmp/specelys-{uid}"));
-        match fs::DirBuilder::new().mode(0o700).create(&dir) {
-            Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
-            _ => {}
-        }
-        let meta = dir.symlink_metadata()?;
-        if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
-            return Err(io::Error::other("SPS 控制目录的所有者或权限不正确。"));
-        }
-        let path = dir.join(format!("web-{port}.sock"));
-        if let Ok(meta) = path.symlink_metadata() {
-            if !meta.file_type().is_socket() || meta.uid() != uid {
-                return Err(io::Error::other("SPS 控制路径已被占用。"));
-            }
-            fs::remove_file(&path)?;
-        }
-        let listener = UnixListener::bind(&path)?;
-        let ino = path.symlink_metadata()?.ino();
         Ok(Self {
-            listener,
-            path,
-            ino,
-            uid,
+            listener: ControlListener::bind(port)?,
             port,
         })
     }
@@ -188,8 +146,7 @@ impl Control {
                     }
                 }
                 incoming = self.listener.accept() => {
-                    let (client, _) = incoming?;
-                    if client.peer_cred().is_ok_and(|peer| peer.uid() == self.uid) {
+                    if let Some(client) = incoming? {
                         // A broken client must never take down the server.
                         let _ = timeout(Duration::from_secs(1), self.command(client, &life)).await;
                     }
@@ -198,7 +155,11 @@ impl Control {
         }
     }
 
-    async fn command(&self, mut client: UnixStream, life: &Lifecycle) -> io::Result<()> {
+    async fn command(
+        &self,
+        mut client: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+        life: &Lifecycle,
+    ) -> io::Result<()> {
         let mut line = String::new();
         BufReader::new((&mut client).take(256))
             .read_line(&mut line)
@@ -231,18 +192,6 @@ impl Control {
             })
         };
         client.write_all(response.to_string().as_bytes()).await
-    }
-}
-
-impl Drop for Control {
-    fn drop(&mut self) {
-        if self
-            .path
-            .symlink_metadata()
-            .is_ok_and(|m| m.ino() == self.ino)
-        {
-            let _ = fs::remove_file(&self.path);
-        }
     }
 }
 
@@ -300,7 +249,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(&header, b"HTTP/1.1 200");
-        let (mut client, peer) = UnixStream::pair().unwrap();
+        let (mut client, peer) = tokio::io::duplex(2048);
         client
             .write_all(format!("stop {VERSION}\n").as_bytes())
             .await

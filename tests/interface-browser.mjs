@@ -143,7 +143,7 @@ await run(
     assert.equal(await page.getByRole('dialog', { name: '数据与权限' }).count(), 0)
     await shot('02-project')
     await page.keyboard.press('Escape')
-    for (const action of ['插件市场', '添加工具 从插件市场安装', '插件']) {
+    for (const action of ['插件市场', '添加工具', '插件']) {
       if (action !== '插件') await btn('工作台').click()
       await btn(action).click()
       await btn('GhostFTIR').waitFor({ timeout: 5000 })
@@ -156,7 +156,7 @@ await run(
       console.log('market', action, 'OK')
     }
     await btn('工作台').click()
-    await btn('添加工具 从插件市场安装').click()
+    await btn('添加工具').click()
     await btn('GhostFTIR').waitFor()
     await shot('03-market')
     await btn('返回').click()

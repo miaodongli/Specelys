@@ -1,8 +1,12 @@
 //! The catalog is external. Installed manifests remain usable when it is absent.
 //! The GUI and jobs must present the exact activation that granted access.
+use crate::integrity::digest;
 use crate::{
     ApiError,
-    scratch::{self, Scratch},
+    platform::{
+        files::{self, read_file},
+        scratch::{self, Scratch},
+    },
 };
 use axum::{
     Json,
@@ -14,14 +18,11 @@ use axum::{
 use flate2::bufread::GzDecoder;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashSet},
     env,
-    ffi::CString,
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::{self, Read, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::{Component, Path, PathBuf},
 };
 
@@ -76,25 +77,8 @@ fn version(s: &str) -> Option<[u32; 3]> {
 fn short(s: &str, n: usize) -> bool {
     !s.trim().is_empty() && s.chars().count() <= n && !s.chars().any(char::is_control)
 }
-fn read_file(path: &Path, limit: u64) -> Option<Vec<u8>> {
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .ok()?;
-    let m = file.metadata().ok()?;
-    if !m.is_file() || m.len() == 0 || m.len() > limit {
-        return None;
-    }
-    let mut bytes = Vec::with_capacity(m.len() as usize);
-    file.take(limit + 1).read_to_end(&mut bytes).ok()?;
-    (bytes.len() as u64 == m.len()).then_some(bytes)
-}
 fn token() -> Result<String> {
-    let mut bytes = [0; 16];
-    File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut bytes))
-        .map_err(|_| IO)?;
+    let bytes = files::nonce().map_err(|_| IO)?;
     Ok(format!("{:032x}", u128::from_le_bytes(bytes)))
 }
 #[derive(Clone, Deserialize, Serialize)]
@@ -136,7 +120,7 @@ impl Package {
 fn catalog_file() -> Option<PathBuf> {
     env::var_os("SPS_PLUGIN_CATALOG")
         .map(PathBuf::from)
-        .or_else(|| Some(PathBuf::from(env::var_os("HOME")?).join(".specelys/market/catalog.json")))
+        .or_else(|| Some(files::state_path()?.join("market/catalog.json")))
 }
 fn catalog() -> BTreeMap<String, Package> {
     let Some(bytes) = catalog_file().and_then(|p| read_file(&p, 4 << 20)) else {
@@ -227,7 +211,7 @@ impl Manifest {
         let raw = read_file(&path.join("sps.json"), 512 << 10).ok_or(MANIFEST)?;
         let m: Self = serde_json::from_slice(&raw).map_err(|_| MANIFEST)?;
         if !m.valid()
-            || !runnable(path)
+            || !files::executable(&path.join("run"))
             || !path
                 .join("index.html")
                 .symlink_metadata()
@@ -244,23 +228,7 @@ pub(crate) fn recover() {
     }
 }
 fn root(create: bool) -> Result<PathBuf> {
-    let mut dir = PathBuf::from(env::var_os("HOME").ok_or(IO)?);
-    if !dir.is_absolute() {
-        return Err(IO);
-    }
-    for part in [".specelys", "plugins-v1"] {
-        dir.push(part);
-        if create
-            && let Err(e) = fs::DirBuilder::new().mode(0o700).create(&dir)
-            && e.kind() != io::ErrorKind::AlreadyExists
-        {
-            return Err(IO);
-        }
-        if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-            return Err(IO);
-        }
-    }
-    Ok(dir)
+    files::state_dir("plugins-v1", create).map_err(|_| IO)
 }
 
 // One lock per plugin, held across SPS ports through child reaping and cleanup.
@@ -269,14 +237,7 @@ pub fn lease(id: &str, exclusive: bool) -> Result<File> {
     if !valid_id(id) {
         return Err(INVALID);
     }
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(root(true)?.join(format!(".{id}.lock")))
-        .map_err(|_| IO)?;
+    let file = files::lock_file(&root(true)?.join(format!(".{id}.lock"))).map_err(|_| IO)?;
     if exclusive {
         file.try_lock()
     } else {
@@ -284,12 +245,6 @@ pub fn lease(id: &str, exclusive: bool) -> Result<File> {
     }
     .map_err(|_| BUSY)?;
     Ok(file)
-}
-
-fn runnable(dir: &Path) -> bool {
-    dir.join("run")
-        .symlink_metadata()
-        .is_ok_and(|f| f.is_file() && f.permissions().mode() & 0o100 != 0)
 }
 
 #[derive(Deserialize, Serialize)]
@@ -467,31 +422,11 @@ impl Mutation {
         save_state(&dir, &rec)
     }
 }
-// Both directories are on the registry filesystem. Never leave an absent/unpacked
-// version at the active path, including if the service is interrupted.
-fn exchange(temp: &Path, dir: &Path, update: bool) -> Result<()> {
-    let a = CString::new(temp.as_os_str().as_encoded_bytes()).map_err(|_| IO)?;
-    let b = CString::new(dir.as_os_str().as_encoded_bytes()).map_err(|_| IO)?;
-    let mode = if update {
-        libc::RENAME_EXCHANGE
-    } else {
-        libc::RENAME_NOREPLACE
-    };
-    // SAFETY: the two nul-terminated paths stay alive throughout the syscall.
-    if unsafe { libc::renameat2(libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), mode) } != 0
-    {
-        return Err(IO);
-    }
-    Ok(())
-}
 fn install(bytes: &[u8], pkg: Option<&Package>, update: Option<String>) -> Result<()> {
     let base = root(true)?;
     let temp = Scratch::new(&base, scratch::PACKAGE).map_err(|_| IO)?;
     let child = temp.path().join("contents");
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&child)
-        .map_err(|_| IO)?;
+    files::private_dir(&child).map_err(|_| IO)?;
     extract(bytes, &child)?;
     let m = Manifest::load(&child)?;
     let gui = read_file(&child.join("index.html"), 16 << 20).ok_or(MANIFEST)?;
@@ -533,7 +468,7 @@ fn install(bytes: &[u8], pkg: Option<&Package>, update: Option<String>) -> Resul
             digest: digest(bytes),
         },
     )?;
-    exchange(&child, &dir, update.is_some())
+    files::exchange(&child, &dir, update.is_some()).map_err(|_| IO)
 }
 fn save_state(dir: &Path, rec: &Installed) -> Result<()> {
     let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|_| IO)?;
@@ -568,17 +503,9 @@ fn extract(bytes: &[u8], dir: &Path) -> Result<()> {
         let size = file.size();
         remaining = remaining.checked_sub(size).ok_or(PACKAGE)?;
         fs::create_dir_all(path.parent().ok_or(PACKAGE)?).map_err(|_| IO)?;
-        let mode = if file.header().mode().map_err(|_| PACKAGE)? & 0o111 != 0 {
-            0o700
-        } else {
-            0o600
-        };
-        let mut sink = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(mode)
-            .open(path)
-            .map_err(|_| IO)?;
+        // Executability is encoded by the portable tar manifest.
+        let executable = file.header().mode().map_err(|_| PACKAGE)? & 0o111 != 0;
+        let mut sink = files::create_private(&path, executable).map_err(|_| IO)?;
         if io::copy(&mut file, &mut sink).map_err(|_| IO)? != size {
             return Err(PACKAGE);
         }
@@ -595,16 +522,9 @@ fn extract(bytes: &[u8], dir: &Path) -> Result<()> {
     if trailer.len() > 4 * 1024 * 1024
         || trailer.iter().any(|b| *b != 0)
         || !stream.into_inner().is_empty()
-        || !runnable(dir)
+        || !files::executable(&dir.join("run"))
     {
         return Err(PACKAGE);
     }
     Ok(())
-}
-
-fn digest(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
 }

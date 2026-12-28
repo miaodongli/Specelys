@@ -1,4 +1,14 @@
 {
+  "format": 2,
+  "platform": "linux-x64",
+  "roles": {
+    "entrypoint": "bin/codex-app-server",
+    "codeHost": "bin/codex-code-mode-host",
+    "execServer": "bin/codex-exec-server",
+    "search": "codex-path/rg",
+    "sandbox": "codex-resources/bwrap",
+    "metadata": "codex-package.json"
+  },
   "version": "0.180.0",
   "commit": "cc8ab2ea5654c15673ca3095fee461c88429a0c3",
   "target": "x86_64-unknown-linux-musl",
@@ -41,5 +51,94 @@
       "source": "https://raw.githubusercontent.com/BurntSushi/ripgrep/669cb4c755db20b26c3af3d923c042ae224c7496/UNLICENSE",
       "sha256": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c"
     }
-  }
+  },
+  "compatibility": {
+    "generator": {
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-x86_64-unknown-linux-musl.zst",
+      "bytes": 94462980,
+      "sha256": "f23628aea0d7a2f5c42e74dcd844cb3694fc950871a4eefcae456fb91889892d"
+    },
+    "config": {
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/config-schema.json",
+      "bytes": 303789,
+      "sha256": "e5ff90a8c1114935bd1d81ef0a1276d96b50a2238da56b1e3435a6c5484fe9da"
+    },
+    "contractSha256": "3602949fb10a5009530788ba1da28114e157ca0b7eed6f273be2d549ae0b60a3",
+    "loginConstraint": "flag"
+  },
+  "offlineModels": [
+    [
+      "gpt-6.3-astra",
+      "GPT-6.3-Astra",
+      "low",
+      "low medium high xhigh max ultra persistent",
+      true
+    ],
+    [
+      "gpt-6.2-sol",
+      "GPT-6.2-Sol",
+      "low",
+      "low medium high xhigh max ultra"
+    ],
+    [
+      "gpt-6.2-astra",
+      "GPT-6.2-Astra",
+      "low",
+      "low medium high xhigh max ultra"
+    ],
+    [
+      "gpt-6.1-terra",
+      "GPT-6.1 Terra",
+      "low",
+      "low medium high xhigh max ultra"
+    ],
+    [
+      "gpt-6.1-sol",
+      "GPT-6.1-Sol",
+      "low",
+      "low medium high xhigh max ultra"
+    ],
+    [
+      "gpt-6-astra",
+      "GPT-6-Astra",
+      "low",
+      "low medium high xhigh max ultra"
+    ],
+    [
+      "gpt-6-sol",
+      "GPT-6-Sol",
+      "medium",
+      "low medium high xhigh max ultra"
+    ],
+    [
+      "gpt-6-luna",
+      "GPT-6-Luna",
+      "medium",
+      "low medium high xhigh max"
+    ],
+    [
+      "gpt-5.6-sol",
+      "GPT-5.6-Sol",
+      "low",
+      "low medium high xhigh max ultra"
+    ],
+    [
+      "gpt-5.6-terra",
+      "GPT-5.6-Terra",
+      "medium",
+      "low medium high xhigh max ultra"
+    ],
+    [
+      "gpt-5.6-luna",
+      "GPT-5.6-Luna",
+      "medium",
+      "low medium high xhigh max"
+    ],
+    [
+      "gpt-5.5",
+      "GPT-5.5",
+      "medium",
+      "low medium high xhigh"
+    ]
+  ]
 }

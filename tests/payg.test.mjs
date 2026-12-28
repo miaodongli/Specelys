@@ -6,10 +6,10 @@ import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { test } from 'node:test'
 import { Session } from '../agent/session.mjs'
-import { settings, apiReasoning } from '../agent/runtime.mjs'
+import { settings, apiReasoning } from '../agent/codex/runtime.mjs'
 import { connections, modelCapabilities, savedKey } from '../agent/connections.mjs'
 import { metered, presets } from '../agent/providers.mjs'
-import { startChatTransport } from '../agent/chat-transport.mjs'
+import { startChatTransport } from '../agent/codex/chat-transport.mjs'
 const key = 'sps-local-fixture'
 const services = [
   ['glm', 'glm-5.4', 'low', '/api/paas/v4/chat/completions'],

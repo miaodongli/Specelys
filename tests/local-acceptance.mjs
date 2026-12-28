@@ -25,7 +25,9 @@ const home = mkdtempSync(join(root, 'chrome-')),
 const entry = realpathSync(cli)
 const version = JSON.parse(readFileSync(join(dirname(entry), '../package.json'), 'utf8')).version
 assert(
-  readFileSync(join(dirname(entry), '../agent/runtime.mjs'), 'utf8').includes('sps-local-fixture'),
+  readFileSync(join(dirname(entry), '../agent/codex/runtime.mjs'), 'utf8').includes(
+    'sps-local-fixture',
+  ),
 )
 mkdirSync(project)
 const log = (data) =>
@@ -36,6 +38,7 @@ const log = (data) =>
 const marker = randomUUID()
 writeFileSync(join(project, '未分类.csv'), 'X,Y\n4000,0.17239\n400,0.28193\n' + marker)
 writeFileSync(join(project, '读我.md'), '这是一份普通文档。\n')
+writeFileSync(join(project, '普通.txt'), 'TEXT_READ_OK\n')
 writeFileSync(join(project, 'hello.py'), 'print("CODE_OK")\n')
 const series = ['Wavenumber (cm-1),Absorbance']
 for (let i = 0; i <= 3600; i++) {
@@ -56,7 +59,7 @@ let count = 0,
 const shell = {
   name: 'exec_command',
   args: {
-    cmd: 'head -n 5 合成.csv 未分类.csv 合成.vms 2>/dev/null || echo DATA_BLOCKED; python3 hello.py; cat 读我.md; echo "普通文件已编辑" >> 读我.md',
+    cmd: 'head -n 5 合成.csv 未分类.csv 合成.vms 2>/dev/null || echo DATA_BLOCKED; python3 hello.py; cat 普通.txt; echo TEXT_EDIT_OK >> 普通.txt; cat 读我.md; echo "普通文件已编辑" >> 读我.md',
   },
 }
 const op = (plugin, operation, params = {}, files) => ({
@@ -80,13 +83,11 @@ const server = createServer(async (req, res) => {
   try {
     assert.equal(req.headers.authorization, 'Bearer sps-local-fixture')
     if (req.method === 'GET') {
-      res
-        .writeHead(200, { 'Content-Type': 'application/json' })
-        .end(
-          JSON.stringify({
-            data: [{ id: 'gpt-6.3-astra' }, { id: 'gpt-5.5' }, { id: 'gpt-5.4-mini' }],
-          }),
-        )
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(
+        JSON.stringify({
+          data: [{ id: 'gpt-6.3-astra' }, { id: 'gpt-5.5' }, { id: 'gpt-5.4-mini' }],
+        }),
+      )
       return
     }
     let raw = ''

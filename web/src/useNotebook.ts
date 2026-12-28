@@ -255,8 +255,21 @@ export function useNotebook(discardSession: (id: string) => void) {
     return next.id
   }
 
+  async function refreshChats() {
+    try {
+      setChats((await index()).chats)
+    } catch {
+      warn('记录已变更，未能刷新对话列表。')
+    }
+  }
+  function move(projectId: string) {
+    setCurrent({ ...current.current, projectId })
+    remember(projectId, choice)
+  }
   return {
     thread,
+    refreshChats,
+    move,
     choice: active,
     tune,
     refreshing,

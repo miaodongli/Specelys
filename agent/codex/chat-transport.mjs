@@ -3,7 +3,7 @@
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { metered, presets, PublicError } from './providers.mjs'
+import { metered, presets, PublicError } from '../providers.mjs'
 
 const maxBytes = 16 * 1024 * 1024
 const digest = (s) => createHash('sha256').update(s).digest('hex')
@@ -279,6 +279,8 @@ export async function startChatTransport({ provider, model, key }) {
   const token = randomBytes(32).toString('hex')
   const previous = new Map()
   const all = new AbortController()
+  // The loopback adapter's own 502 is not an upstream response.
+  let failure
   const server = createServer(async (req, res) => {
     const fail = (status) => {
       if (res.headersSent) return res.destroy()
@@ -297,6 +299,7 @@ export async function startChatTransport({ provider, model, key }) {
       req.headers.host !== '127.0.0.1:' + server.address()?.port
     )
       return fail(403)
+    failure = undefined
     const cancel = new AbortController()
     res.once('close', () => cancel.abort())
     try {
@@ -311,11 +314,14 @@ export async function startChatTransport({ provider, model, key }) {
         body: JSON.stringify(data),
       })
       if (!response.ok) {
+        failure = response.status >= 400 ? response.status : 'response'
         await response.body?.cancel().catch(() => {})
         return fail(response.status >= 400 ? response.status : 502)
       }
       await streamReply(res, response, request, previous)
-    } catch {
+    } catch (error) {
+      failure =
+        error instanceof TypeError || error?.name === 'TimeoutError' ? 'connection' : 'response'
       fail(502)
     }
   })
@@ -324,6 +330,9 @@ export async function startChatTransport({ provider, model, key }) {
   return {
     url: 'http://127.0.0.1:' + server.address().port + '/v1',
     token,
+    get failure() {
+      return failure
+    },
     close() {
       if (all.signal.aborted) return
       all.abort()

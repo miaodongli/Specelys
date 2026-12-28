@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
   CaretRight,
@@ -11,6 +11,7 @@ import {
   Trash,
 } from '@phosphor-icons/react'
 import { Dialog } from './Panels'
+import { PluginIcon } from './PluginIcon'
 import type { Plugin, PluginAction } from './plugins'
 import './marketplace.css'
 
@@ -34,32 +35,6 @@ const actions = {
   enable: '启用',
   disable: '停用',
   uninstall: '卸载',
-}
-
-export function PluginIcon({ id }: { id: string }) {
-  const gradient = useId()
-  const hue = 145 + ([...id].reduce((n, c) => n + c.charCodeAt(0), 0) % 90)
-  return (
-    <svg
-      className="plugin-icon"
-      viewBox="0 0 48 48"
-      width="48"
-      height="48"
-      fill="none"
-      aria-hidden="true"
-    >
-      <defs>
-        <linearGradient id={gradient} x1="0" y1="0" x2=".68" y2="1">
-          <stop stopColor={'hsl(' + hue + ' 43% 44%)'} />
-          <stop offset="1" stopColor={'hsl(' + hue + ' 72% 22%)'} />
-        </linearGradient>
-      </defs>
-      <rect width="48" height="48" rx="12" fill={'url(#' + gradient + ')'} />
-      <text x="24" y="31" textAnchor="middle" fill="white" fontWeight="600" fontSize="20">
-        {id.slice(0, 2).toUpperCase()}
-      </text>
-    </svg>
-  )
 }
 
 function packageSize(bytes: number) {
@@ -195,7 +170,7 @@ function PluginDetails({ plugin }: { plugin: Plugin }) {
   )
 }
 
-export function Marketplace({
+export default function Marketplace({
   plugins,
   busy,
   error,
@@ -411,11 +386,7 @@ export function Marketplace({
                     >
                       安装
                     </button>
-                    <small>
-                      {plugin.available
-                        ? '从本机安装，无需联网。'
-                        : '本机软件源中没有可用的安装包。'}
-                    </small>
+                    {!plugin.available && <small>暂无可用的安装包。</small>}
                   </>
                 )}
               </div>

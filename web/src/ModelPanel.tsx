@@ -15,12 +15,11 @@ import {
   Database,
   GearSix,
   Info,
-  Key,
   MagnifyingGlass,
   Plus,
-  UserCircle,
 } from '@phosphor-icons/react'
 import { Dialog } from './Panels'
+import { ProviderMark } from './ProviderMark'
 import { account, type Account, type AccountAction, type Service } from './session'
 import { connections, providers, serviceName, type Connection } from './library'
 import manifest from '../../package.json'
@@ -55,7 +54,6 @@ function Appearance() {
         <div className="setting-row">
           <div>
             <label htmlFor="answer-size">界面与对话字号</label>
-            <p>正文按所选字号显示，菜单和工具栏按比例调整。支持外观同步的插件会跟随设置。</p>
           </div>
           <select id="answer-size" value={size} onChange={(e) => change(Number(e.target.value))}>
             {sizes.map((n) => (
@@ -124,16 +122,16 @@ function AddProvider({
         <button className="icon" aria-label="返回模型" onClick={back}>
           <ArrowLeft />
         </button>
-        <h3>添加模型提供商</h3>
+        <h3>添加供应商</h3>
       </div>
       <div className="service-search">
         <MagnifyingGlass />
         <input
           type="search"
-          aria-label="搜索模型提供商"
+          aria-label="搜索供应商"
           autoFocus
           autoComplete="off"
-          placeholder="搜索模型提供商"
+          placeholder="搜索供应商"
           value={term}
           onChange={(e) => search(e.target.value)}
         />
@@ -141,7 +139,7 @@ function AddProvider({
       <div className="provider-choices">
         {available.map((id) => (
           <button key={id} aria-label={nameOf(id, services)} onClick={() => add(id)}>
-            {id === 'codex' ? <UserCircle /> : <Key />}
+            <ProviderMark id={id} />
             <span>
               {nameOf(id, services)}
               <small>{hint(id, services)}</small>
@@ -150,7 +148,7 @@ function AddProvider({
             <CaretRight />
           </button>
         ))}
-        {!available.length && <p>没有匹配的提供商。</p>}
+        {!available.length && <p>没有匹配的供应商。</p>}
       </div>
     </>
   )
@@ -165,7 +163,7 @@ function Catalog({
   busy: boolean
   refresh: () => void
 }) {
-  const [open, expand] = useState(true)
+  const [open, expand] = useState(false)
   const source = entry.source
   const candidate = source === 'bundled' || payg(entry.provider)
   const label = candidate
@@ -176,7 +174,7 @@ function Catalog({
         ? '账号目录缓存'
         : entry.provider === 'codex'
           ? 'ChatGPT 默认'
-          : '服务商目录'
+          : '供应商目录'
   return (
     <div className="service-catalog">
       <div className="setting-row">
@@ -293,10 +291,7 @@ function ApiEditor({
               placeholder="https://api.example.com/v1"
             />
           </label>
-          <p>
-            仅添加可信的 HTTPS 服务。服务须支持 /models 和 /responses，API
-            密钥、消息和命令输出会发到此地址。
-          </p>
+          <p>只添加支持 /models 和 /responses 的可信服务。密钥和消息将发送到此地址。</p>
         </>
       ) : (
         current?.baseUrl && (
@@ -320,13 +315,8 @@ function ApiEditor({
           onChange={(e) => setDirty(!!e.target.value.trim())}
         />
       </label>
-      {payg(id) && (
-        <p>
-          使用{id === 'qwen' ? '北京地域的' : ''}按量计费 API
-          密钥。型号从本机列表加载，发送首条消息时才验证密钥和访问权限。
-        </p>
-      )}
-      {storage && <p>{storage}</p>}
+      {payg(id) && <p>{id === 'qwen' ? '使用北京地域密钥。' : ''}首次发送时验证访问权限。</p>}
+      {storage && (!registered || dirty) && <p>{storage}</p>}
       <div className="setting-row service-buttons">
         {registered ? (
           <button type="button" className="text unlink" disabled={busy} onClick={remove}>
@@ -358,12 +348,16 @@ type Props = {
   close: () => void
 }
 
-export function ModelPanel({ services, preferred, storage, changed, close }: Props) {
+export default function ModelPanel({ services, preferred, storage, changed, close }: Props) {
   const [page, show] = useState<'general' | 'models' | 'add' | 'about'>('models')
-  const [active, select] = useState<Provider | undefined>(preferred || services[0]?.provider)
+  const [active, select] = useState<Provider>()
   const area = useRef<HTMLElement>(null)
   useEffect(() => {
-    area.current?.scrollTo(0, 0)
+    if (active) {
+      area.current
+        ?.querySelector('.service-heading[aria-expanded=true]')
+        ?.scrollIntoView({ block: 'nearest' })
+    }
   }, [active])
   const [auth, setAuth] = useState<Account>()
   const [error, setError] = useState('')
@@ -374,8 +368,8 @@ export function ModelPanel({ services, preferred, storage, changed, close }: Pro
   const busy = !!request && request !== 'status'
   const current = services.find((s) => s.provider === active)
   const checking = active === 'codex' && page === 'models'
-  const cards: Provider[] = services.map((s) => s.provider).filter((id) => id !== active)
-  if (active) cards.unshift(active)
+  const cards: Provider[] = services.map((s) => s.provider)
+  if (active && !cards.includes(active)) cards.unshift(active)
 
   function reset() {
     setError('')
@@ -391,7 +385,7 @@ export function ModelPanel({ services, preferred, storage, changed, close }: Pro
     if (page === next) return
     if (request === 'status') setRequest(null)
     reset()
-    if (!current) select(services[0]?.provider)
+    select(undefined)
     show(next)
   }
   function showError(e: unknown) {
@@ -418,16 +412,12 @@ export function ModelPanel({ services, preferred, storage, changed, close }: Pro
         action === 'save' ? 'connect' : action === 'remove' ? 'disconnect' : 'refresh',
         result.storage,
       )
-      if (action === 'remove') open(result.connections[0]?.provider)
+      if (action === 'remove') open()
       else if (entry?.error) setError(entry.error)
       else if (!entry?.models.length) setError('没有发现模型，请检查服务权限。')
       else
         setNotice(
-          payg(active)
-            ? '密钥已保存在本机。'
-            : action === 'save'
-              ? '已连接，可在对话框中切换模型。'
-              : '模型列表已更新。',
+          payg(active) ? '密钥已保存在本机。' : action === 'save' ? '已连接。' : '模型列表已更新。',
         )
     } catch (e) {
       showError(e)
@@ -465,7 +455,7 @@ export function ModelPanel({ services, preferred, storage, changed, close }: Pro
             connected ? 'connect' : 'disconnect',
             response.storage,
           )
-          if (removed) open(response.connections[0]?.provider)
+          if (removed) open()
         }
       }
     } catch (e) {
@@ -580,26 +570,24 @@ export function ModelPanel({ services, preferred, storage, changed, close }: Pro
                 <h3>模型</h3>
                 <button className="add-service" disabled={busy} onClick={() => changePage('add')}>
                   <Plus />
-                  添加模型提供商
+                  添加供应商
                 </button>
               </div>
-              <p>在这里管理账号与密钥，在对话框中切换模型。</p>
+              {!cards.length && <p>还没有连接模型。</p>}
               <div className="service-stack">
                 {cards.map((id) => {
-                  const registered = services.some((s) => s.provider === id)
+                  const entry = services.find((s) => s.provider === id)
                   const expanded = active === id
                   const label =
-                    id === 'codex'
-                      ? pending
-                        ? '等待授权'
-                        : registered
-                          ? '已登录'
+                    id === 'codex' && pending
+                      ? '等待授权'
+                      : entry?.error
+                        ? '需检查'
+                        : entry && preferred === id
+                          ? '使用中'
                           : ''
-                      : registered
-                        ? '密钥已保存'
-                        : ''
                   return (
-                    <section key={id} data-service={id}>
+                    <section key={id} data-service={id} data-connected={!!entry}>
                       <button
                         className="service-heading"
                         aria-label={nameOf(id, services)}
@@ -607,10 +595,14 @@ export function ModelPanel({ services, preferred, storage, changed, close }: Pro
                         disabled={busy}
                         onClick={() => open(expanded ? undefined : id)}
                       >
+                        <ProviderMark id={id} />
                         <b>{nameOf(id, services)}</b>
-                        {id !== 'custom' && hosts[id] && <small>{hosts[id]}</small>}
-                        <span className="grow" />
-                        {label && <small>{label}</small>}
+                        {label && (
+                          <small className={entry?.error ? 'issue' : 'service-state'}>
+                            {label}
+                          </small>
+                        )}
+                        {entry && <small>{entry.models.length} 个模型</small>}
                         {expanded ? <CaretDown /> : <CaretRight />}
                       </button>
                       {expanded && (
@@ -626,7 +618,7 @@ export function ModelPanel({ services, preferred, storage, changed, close }: Pro
                               saving={request === 'save'}
                               save={(credential) => void manage('save', credential)}
                               remove={() => void manage('remove')}
-                              cancel={() => open(services[0]?.provider)}
+                              cancel={() => open()}
                               error={setError}
                             />
                           )}
@@ -660,10 +652,6 @@ export function ModelPanel({ services, preferred, storage, changed, close }: Pro
                   )
                 })}
               </div>
-              <p className="service-foot">
-                科研原件留在本机。消息和普通文件的命令输出会发给云端模型。切换模型不转发旧消息。API
-                按服务商规则计费。
-              </p>
             </>
           )}
         </section>

@@ -425,3 +425,66 @@ test('安全错误提示保留可纠正的区间错误和质控数量，不复�
   assert.equal(read.data.rows[0].warningCount, 1)
   assert.doesNotMatch(JSON.stringify(read), /secret|sensitive/)
 })
+
+test('明确请求的选区只允许单个小整数编号，禁止数组、坐标、明细及越权', () => {
+  const read = (request, data, section = 'summary') =>
+    receipt(
+      { ok: true, code: 'ok', mode: 'read', operation: 'read', data },
+      { tool: 'plugin_call', args: { plugin: 'demo', operation: 'read', params: { section } } },
+      [request],
+    ).data
+  const sample = { selected: 1, arrows: [{ x: 135.2, y: 56.1 }], xy: [1, 2], text: 'private' }
+  assert.deepEqual(read('读取当前选区。', sample), { section: 'summary', selected: 1 })
+  for (const prompt of ['只做分析', '不要读取当前选区', '仅在本机显示选区'])
+    assert.deepEqual(read(prompt, sample), { section: 'summary' })
+  for (const selected of [-1, 1.23, 1e6, [1, 2], { v: 1 }])
+    assert.equal(read('读取当前选区', { selected }).selected, undefined)
+  assert.deepEqual(read('读取当前选区', { selected: 1, rows: [{ selected: 22 }] }), {
+    section: 'summary',
+    rows: [],
+  })
+  assert.equal(read('读取当前选区', sample, 'peaks').selected, undefined)
+})
+
+test('分别汇报只放行本轮请求的计数，明确否定和原始列继续拦截', () => {
+  const page = {
+    ok: true,
+    code: 'ok',
+    mode: 'read',
+    operation: 'read',
+    data: {
+      section: 'summary',
+      columns: ['id', 'peaks', 'minSpacing', 'y', 'height', 'title'],
+      rows: [
+        ['A', 7, 10, 0.123, 812.1, 'private'],
+        ['B', 7, 35, 0.412, 861.3, 'hidden'],
+      ],
+    },
+  }
+  const call = {
+    tool: 'plugin_call',
+    args: { plugin: 'demo', operation: 'read', params: { section: 'summary' } },
+  }
+  const result = (...prompts) => receipt(page, call, prompts).data.rows
+  const structural = [
+    { id: 'A', minSpacing: 10 },
+    { id: 'B', minSpacing: 35 },
+  ]
+  const counts = structural.map((r) => ({ ...r, peaks: 7 }))
+  const request = '重读最终生效的参数和结果，分别汇报 A、B 的最小峰距、峰数、分析版本和状态。'
+  assert.deepEqual(result(request), counts)
+  assert.deepEqual(result('请分别汇报两份样品的峰数'), counts)
+  assert.deepEqual(result('分别返回峰数'), counts)
+  for (const prompt of [
+    '别汇报峰数',
+    '别向模型提供峰数',
+    '不要分别汇报峰数',
+    '请分别汇报状态，别返回峰数',
+    '仅在本机显示峰数',
+    '第一部分别汇报峰数',
+    '分别汇报版本',
+  ]) {
+    assert.deepEqual(result(prompt), structural, prompt)
+  }
+  assert.deepEqual(result(request, '别再返回峰数'), structural)
+})

@@ -193,9 +193,6 @@
 .sheetBody .setting-actions .text {
   padding: 5px;
 }
-.sheetBody .privacy {
-  margin-bottom: 0;
-}
 .sheetBody .text:hover {
   background: var(--hover);
 }
@@ -425,15 +422,8 @@
 .project-actions {
   margin-top: 17px;
 }
-.shell-help {
-  font-size: calc(var(--ui-size) + 1px);
-  margin: 19px 0 0;
-}
-.shell-help + p,
 .scope-path {
   overflow-wrap: anywhere;
-}
-.scope-path {
   display: block;
   padding: 8px 12px;
   margin-bottom: 10px;
