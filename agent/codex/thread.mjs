@@ -1,6 +1,7 @@
 // One App Server thread per SPS session. The adapter has no plugin registry,
 // filesystem policy or model loop. It only accepts events for the bound turn.
 import { PublicError, loginError, apiReasoning, safeError } from './runtime.mjs'
+import { estimate, tokenWindow, trigger } from '../capacity.mjs'
 
 const dynamicTools = (tools) =>
   tools.map(({ name, description, parameters }) => ({
@@ -65,6 +66,9 @@ export class CodexThread {
     this.runtime = runtime
     this.config = config
     this.emit = emit
+    this.capacity = config.capacity ?? tokenWindow(config.provider, config.model)
+    this.used = 0
+    this.estimated = true
     runtime.on('event', (message) => this.event(message))
     runtime.on('closed', () => {
       this.active = null
@@ -74,6 +78,7 @@ export class CodexThread {
   }
   async open({ instructions, tools, history }) {
     const { runtime, config } = this
+    this.used = estimate(instructions + JSON.stringify(tools) + JSON.stringify(history || []))
     await runtime.start()
     if (config.provider === 'codex') {
       const account = await runtime.rpc('account/read', { refreshToken: false })
@@ -104,7 +109,7 @@ export class CodexThread {
     const items = messagesForCore(history)
     if (items.length) {
       await runtime.rpc('thread/inject_items', { threadId: this.threadId, items })
-      this.emit({ kind: 'progress', text: '已恢复同一模型的近期对话' })
+      this.emit({ kind: 'progress', text: '已接续当前窗口的对话' })
     }
   }
   // For explicit maintenance/probes only. Normal auto-compaction remains
@@ -126,6 +131,9 @@ export class CodexThread {
   async start(text, { options, manual }) {
     if (this.compacting) throw new PublicError('正在整理会话。')
     this.meter = { reports: 0, input: 0, cached: 0, output: 0 }
+    this.used += estimate(text)
+    this.estimated = true
+    this.showUsage()
     this.active = { id: null, last: '', summary: '', early: [], seen: new Set() }
     const { turn } = await this.runtime.rpc('turn/start', {
       threadId: this.threadId,
@@ -153,6 +161,15 @@ export class CodexThread {
   reject(id) {
     this.runtime.send({ id, error: unavailable })
   }
+  showUsage(phase) {
+    const used = this.used,
+      capacity = this.capacity
+    const next =
+      phase || (this.compressing ? 'compacting' : used >= trigger(capacity) ? 'pending' : 'ready')
+    if (next === 'compacting' && this.phase === next) return
+    this.phase = next
+    this.emit({ kind: 'context', used, capacity, estimated: this.estimated, phase: next })
+  }
   event(msg) {
     const { id, method, params: p } = msg
     if (id != null && method !== 'item/tool/call') {
@@ -161,6 +178,10 @@ export class CodexThread {
       return
     }
     if (p?.threadId === this.threadId && method === 'thread/tokenUsage/updated') {
+      if (this.active?.id && p.turnId && p.turnId !== this.active.id) return
+      const reported = p.tokenUsage?.modelContextWindow
+      if (Number.isSafeInteger(reported) && reported > 0)
+        this.capacity = Math.min(this.capacity, reported)
       const values = p.tokenUsage?.last
       this.usage =
         values &&
@@ -170,6 +191,13 @@ export class CodexThread {
             .map((k) => [k, values[k]]),
         )
       const total = p.tokenUsage?.total?.totalTokens
+      const observed =
+        this.usage?.totalTokens || (this.usage?.inputTokens || 0) + (this.usage?.outputTokens || 0)
+      if (observed > 0) {
+        this.used = observed
+        this.estimated = false
+        this.showUsage()
+      }
       if (
         this.active &&
         this.meter &&
@@ -185,6 +213,19 @@ export class CodexThread {
       }
       this.lastTotal = total
       return
+    }
+    if (
+      p?.threadId === this.threadId &&
+      p.item?.type === 'contextCompaction' &&
+      (this.active?.id === p.turnId || this.compacting?.id === p.turnId)
+    ) {
+      if (method === 'item/started') {
+        this.compressing = true
+        this.showUsage('compacting')
+      } else if (method === 'item/completed') {
+        this.compressing = false
+        this.showUsage('compacted')
+      }
     }
     const job = this.compacting
     if (job && p?.threadId === this.threadId) {
@@ -293,6 +334,7 @@ export class CodexThread {
     }
   }
   respond(rpcId, output) {
+    if (this.estimated) this.used += estimate(JSON.stringify(output))
     this.runtime.send({
       id: rpcId,
       result: {
@@ -303,6 +345,13 @@ export class CodexThread {
   }
 
   finish(kind, text) {
+    if (this.compressing || (kind === 'error' && this.phase === 'pending')) {
+      this.compressing = false
+      this.showUsage('failed')
+    } else if (this.estimated && kind === 'answer') {
+      this.used += estimate(text)
+      this.showUsage()
+    }
     this.active = null
     this.emit({ kind, text })
   }

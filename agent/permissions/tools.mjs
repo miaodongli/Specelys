@@ -11,7 +11,7 @@ const candidate = string('本轮搜索返回的 pkg_… 编号')
 export const managementTools = [
   def(
     'plugin_search',
-    '查找市场、已安装、已停用和其他项目已安装的插件。检查用户指定的离线包或文件夹时传 source，本机会申请只读许可，返回候选编号。',
+    '查找 SPS 全部已安装、已停用和市场可用的插件。检查用户指定的离线包或文件夹时传 source，本机会申请只读许可，返回候选编号。',
     { query: string('可选的插件名称或标识'), source },
   ),
   def(
@@ -22,16 +22,16 @@ export const managementTools = [
   ),
   def(
     'plugin_install',
-    '按用户委托安装已检查的候选包并在当前项目启用。宿主自动办理审批。成功后可立即 plugin_discover 查询和使用。',
+    '按用户委托在 SPS 安装并全局启用已检查的候选包。安装不授予任何工程和文件访问权。宿主办理审批，成功后可立即 plugin_discover。',
     { candidate },
     ['candidate'],
   ),
   def(
     'plugin_manage',
-    '按明确委托管理插件。enable 为当前项目启用，exclude 移出当前项目，disable 停用本机插件，uninstall 卸载，update 使用已检查的更新包。',
+    '按明确委托管理本机插件。enable 启用，disable 停用，uninstall 卸载，update 使用已检查的更新包。旧版限制只能由用户在插件页调整。',
     {
       plugin,
-      action: { type: 'string', enum: ['enable', 'exclude', 'disable', 'uninstall', 'update'] },
+      action: { type: 'string', enum: ['enable', 'disable', 'uninstall', 'update'] },
       candidate,
     },
     ['plugin', 'action'],

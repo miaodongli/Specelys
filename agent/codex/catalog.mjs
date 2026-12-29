@@ -69,6 +69,9 @@ export function candidates(provider, rows, key, cached = false) {
         ? label
         : id
     const entry = { id, name, ...capabilities(provider, id, row, cached) }
+    const contextWindow = row.contextWindow ?? row.context_window ?? row.context_length
+    if (Number.isSafeInteger(contextWindow) && contextWindow >= 1024 && contextWindow <= 100000000)
+      entry.contextWindow = contextWindow
     if (chat && row.isDefault === true) entry.isDefault = true
     models.set(id, entry)
     if (models.size === 500) break
@@ -107,6 +110,7 @@ function nativeCatalog() {
       'codex',
       visible.map((m, i) => ({
         id: m.slug,
+        contextWindow: m.context_window,
         name: m.display_name,
         isDefault: i === 0,
         efforts: Array.isArray(m.supported_reasoning_levels)

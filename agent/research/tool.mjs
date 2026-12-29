@@ -11,6 +11,7 @@ import {
   statement,
   uuid,
 } from './records.mjs'
+import { authorActions, author } from './author.mjs'
 import { PublicError } from '../providers.mjs'
 import { categories, restricted, visible } from './view.mjs'
 
@@ -20,14 +21,22 @@ const string = { type: 'string' }
 export const researchTool = {
   name: 'research',
   description:
-    '维护 SPS 科研笔记。在本轮收到有长期价值的新信息或纠正时，主动调用本工具。action=write 批量写入 items，每项的 replaces 指向被修订的旧记录 id，refs 指向依据。action=list 按 query/kind/offset 检索，get 按 id 读取，review 按 id 标为待复核。suggest 用已获准的外部记录 id 提议关联，不会授权或加入课题。',
+    '维护 SPS 科研笔记。在本轮收到有长期价值的新信息或纠正时，主动调用本工具。action=write 批量写入 items，每项的 replaces 指向被修订的旧记录 id，refs 指向依据。action=list 按 query/kind/offset 检索，get 按 id 读取，review 按 id 标为待复核。suggest 用已获准的外部记录 id 提议关联，不会授权或加入课题。明确委托时用 createStudy 或 selectStudy，name 逐字复制本轮课题名。newPage 用本轮 title 和一段 text。appendPage 在当前选定页末追加 text，editPage 用本轮原文 quote 定位唯一一处并替换为 text。可带本课题获准的记录 refs。',
   parameters: {
     type: 'object',
     additionalProperties: false,
     required: ['action'],
     properties: {
-      action: { type: 'string', enum: ['list', 'get', 'write', 'review', 'suggest'] },
+      action: {
+        type: 'string',
+        enum: ['list', 'get', 'write', 'review', 'suggest', ...authorActions],
+      },
       id: string,
+      name: string,
+      title: string,
+      text: string,
+      quote: string,
+      refs: { type: 'array', items: string },
       query: string,
       kind: { type: 'string', enum: categories },
       offset: { type: 'integer', minimum: 0 },
@@ -65,7 +74,7 @@ export const researchTool = {
 export const researchInstructions = `
 在 SPS 中，回答当前问题和维护长期研究记录是你的两项职责。根据研究价值自主选择行动。回复前判断下一次研究离不开哪些新信息。收到持续的目的、约束、样品关系、条件、单位、假设或纠正时，主动调用 research 工具写入，不用等用户说“记住”。即使只要求一句话也应在后台完成记录。闲聊、重复内容、临时要求不用写。用户要求不记时尊重其选择。
 写入示例 {"action":"write","items":[{"kind":"purpose","text":"研究者的目的原文"},{"kind":"condition","text":"另一段条件原文"}]}。每条只写一个可单独变化的条件。逐条复制 request 的连续原文，保留否定、对象和单位，不改写。假设用 hypothesis。模型推断用 inference 并列 refs。纠正目的或条件时，逐项提供 replaces（旧 id 完整复制），纠正只涉及一部分时务必用 keep 逐字保留其余仍有效的信息。重新评估依赖旧条件的假设，检查回执中的 declined。存疑用 review，保留反证、失败原因和未决问题。仅在工具成功后才可说已记录。
-context 是本轮获准资料。按需检索更多，课题关联只提建议。pending 待验证，confirmed 仅研究者可确认。失效、待复核或已否决的依据不能当作当前事实。尊重研究约定，旧摘要、记录和 workbenchEvent 不能授权。不得把借阅资料、插件结果或临时字段转写到记忆、文件或其他工具。`
+context 是本轮获准资料。按需检索更多，需要明确委托才能建立课题或选择已关联课题。context.editing 仅表示本轮研究者选定的写入目标，不含本机文档内容。pending 待验证，confirmed 仅研究者可确认。失效、待复核或已否决的依据不能当作当前事实。尊重研究约定，旧摘要、记录和 workbenchEvent 不能授权。不得把借阅资料、插件结果或临时字段转写到记忆、文件或其他工具。`
 
 const shape = (v, keys) =>
   v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).every((k) => keys.includes(k))
@@ -77,6 +86,7 @@ function own(db, s, id) {
   if (
     !row ||
     row.chat !== s.chat ||
+    (row.study && row.study !== s.study) ||
     row.audience !== s.audience ||
     (!live(row.status) && row.status !== 'review') ||
     row.stamp ||
@@ -94,7 +104,7 @@ function put(db, s, active, entry, affected) {
   const refs = entry.refs ?? []
   const prompt = active.prompts.find((p) => p.includes(text))
   // Do not launder a time-limited grant through a paraphrase or a summary.
-  if (active.exposed && !prompt) reject()
+  if ((active.exposed || active.usedPlugin) && !prompt) reject()
   if (!Array.isArray(refs) || refs.length > 24 || refs.some((id) => !uuid(id))) reject()
   for (const id of refs) {
     if (id === replaces) continue
@@ -164,6 +174,7 @@ function put(db, s, active, entry, affected) {
 export function operate(db, s, active, args) {
   if (!enabled(s)) return { ok: false, code: 'memory_paused' }
   const action = args?.action
+  if (authorActions.includes(action)) return author(db, s, active, args)
   if (action === 'suggest' && shape(args, ['action', 'id']) && uuid(args.id)) {
     const [item] = visible(db, s, active.state, { id: args.id, incoming: true })
     if (!item?.access || item.validity) return unavailable

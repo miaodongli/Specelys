@@ -14,7 +14,7 @@ import { board, validity } from './evidence.mjs'
 
 const access = `WITH allowed AS (
   SELECT id, 'own' AS mode, '' AS excerpt, 0 AS expires, 4 AS priority FROM research_notes
-    WHERE chat=:chat AND audience=:audience
+    WHERE chat=:chat AND audience=:audience AND (study IS NULL OR study=:study)
   UNION ALL
   SELECT note,mode,excerpt,expires,CASE mode WHEN 'read' THEN 3 WHEN 'cite' THEN 2 ELSE 1 END
     FROM research_grants WHERE target IN (:conversation,:project) AND audience=:audience
@@ -66,6 +66,7 @@ export function visible(
   if (!enabled(s) || !s.audience || (id !== undefined && !uuid(id))) return []
   const params = {
     chat: s.chat,
+    study: s.study ?? null,
     audience: s.audience,
     conversation: chatKey(s.chat),
     project: s.projectId ? projectKey(s.projectId) : '',

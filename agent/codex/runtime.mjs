@@ -17,6 +17,7 @@ import {
 import { startChatTransport } from './chat-transport.mjs'
 import catalogData from '../models.json' with { type: 'json' }
 import manifest from '../../package.json' with { type: 'json' }
+import { tokenWindow, trigger } from '../capacity.mjs'
 
 const catalog = fileURLToPath(new URL('../models.json', import.meta.url))
 export { PublicError, version }
@@ -183,7 +184,7 @@ export function safeError(error, transportFailure) {
   return 'Agent 请求未完成，请检查当前服务、模型及登录状态。'
 }
 
-function launch({ provider, model, key, workFd, baseUrl }, transport) {
+function launch({ provider, model, key, workFd, baseUrl, capacity }, transport) {
   try {
     verifyBundled()
   } catch {
@@ -199,6 +200,9 @@ function launch({ provider, model, key, workFd, baseUrl }, transport) {
 
   const env = { CODEX_HOME: '/private' }
   const config = [
+    'model_auto_compact_token_limit=' + trigger(capacity ?? tokenWindow(provider, model)),
+    'model_auto_compact_token_limit_scope="total"',
+    'model_post_turn_compact_threshold_percent=90',
     'cli_auth_credentials_store="file"',
     'analytics.enabled=false',
     'check_for_update_on_startup=false',

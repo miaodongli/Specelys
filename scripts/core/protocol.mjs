@@ -67,7 +67,7 @@ export const requests = {
 export const notifications = {
   'turn/started': 'threadId turn.id',
   'thread/tokenUsage/updated':
-    'threadId tokenUsage.last.inputTokens tokenUsage.last.cachedInputTokens tokenUsage.last.outputTokens tokenUsage.last.totalTokens tokenUsage.total.totalTokens',
+    'threadId turnId tokenUsage.modelContextWindow tokenUsage.last.inputTokens tokenUsage.last.cachedInputTokens tokenUsage.last.outputTokens tokenUsage.last.totalTokens tokenUsage.total.totalTokens',
   'turn/completed': 'threadId turn.id turn.status turn.error.message',
   'item/started':
     who +
@@ -124,6 +124,9 @@ const settings = [
   'model_reasoning_summary',
   'model_reasoning_effort',
   'model_catalog_json',
+  'model_auto_compact_token_limit',
+  'model_auto_compact_token_limit_scope',
+  'model_post_turn_compact_threshold_percent',
   'web_search',
   ...switches.map((k) => 'features.' + k),
   ...[

@@ -10,11 +10,12 @@ import {
   linkSync,
   renameSync,
   realpathSync,
+  readFileSync,
   rmSync,
   truncateSync,
   readdirSync,
 } from 'node:fs'
-import { library, projectFile, prepareContext, remember } from '../agent/library.mjs'
+import { library, projectFile, prepareContext, remember, persistOutput } from '../agent/library.mjs'
 
 function setup(t) {
   const parent = realpathSync(tmpdir())
@@ -66,6 +67,51 @@ test('项目导航只列一层，支持空文件、中文、空格和命中分�
   assert.throws(() => list('', { locate: 'missing' }))
   assert.throws(() => list('图.png'))
   assert.equal(readdirSync(root).length, 244)
+})
+test('工作台快照只含布局和已核实的工程引用，换文件不重开，冲突不覆盖', async (t) => {
+  const { home, root, id: projectId } = setup(t)
+  const source = join(home, 'stage')
+  writeFileSync(source, 'DEMO_BYTES_618')
+  const plugin = 'demo'
+  const saved = persistOutput({ source, plugin, projectId, path: 'drawing.dat', mode: 'save' })
+  const view = () => library({ action: 'workbench', projectId })
+  assert.equal(view().layout, null)
+  const record = {
+    action: 'workbench',
+    projectId,
+    layout: {
+      selected: plugin,
+      expanded: true,
+      width: 435,
+      tabs: [{ plugin, reference: saved.reference }],
+    },
+  }
+  const write = library(record)
+  assert.ok(write.etag)
+  assert.deepEqual(view(), write)
+  assert.throws(() => library(record), /变化/)
+  const data = readFileSync(join(root, '.sps-workbench.json'), 'utf8')
+  assert.doesNotMatch(data, /DEMO_BYTES_618|drawing.dat|token|chat/)
+  assert.throws(() =>
+    library({ ...record, etag: write.etag, layout: { ...record.layout, raw: 'do not save' } }),
+  )
+  const position = { x: 10, y: 20, zoom: 1.5, selection: [crypto.randomUUID()] }
+  const update = (view) =>
+    library({
+      ...record,
+      etag: write.etag,
+      layout: { ...record.layout, tabs: [{ ...record.layout.tabs[0], view }] },
+    })
+  assert.throws(() => update({ ...position, raw: 'NEVER_COPY' }))
+  assert.throws(() => update({ ...position, selection: ['secret'] }))
+  assert.throws(() => update({ ...position, zoom: -1 }))
+  assert.deepEqual(update(position).layout.tabs[0].view, position)
+  const ref = { projectId, plugin, reference: saved.reference }
+  assert.equal((await projectFile(ref)).toString(), 'DEMO_BYTES_618')
+  await assert.rejects(projectFile({ ...ref, plugin: 'other' }))
+  writeFileSync(join(root, 'drawing.dat'), 'CHANGED')
+  await assert.rejects(projectFile(ref))
+  assert.equal(library({ action: 'index' }).chats.length, 0)
 })
 
 test('项目文件读取与列表共同拒绝越界、隐藏文件、软硬链接及项目替换', async (t) => {

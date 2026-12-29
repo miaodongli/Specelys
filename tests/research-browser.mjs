@@ -10,7 +10,7 @@ await run(async ({ page, btn, project, connect, submit, models, restart, info, s
   const wire = () => readFileSync(join(home, 'request-' + models.at(-1).n + '.json'), 'utf8')
   const box = page.getByRole('dialog', { name: '研究记录' })
   const open = async () => {
-    await btn('研究记录').click()
+    await btn('本对话研究记录').click()
     await box.getByRole('button', { name: '本对话' }).waitFor()
   }
   const record = (text) => box.locator('summary').filter({ hasText: text })

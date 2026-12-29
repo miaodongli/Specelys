@@ -43,33 +43,50 @@ struct Request {
     params: Option<Value>,
     project_id: Option<String>,
     workbench: Option<String>,
+    scope: Option<Scope>,
+    destination: Option<String>,
     output: Option<String>,
     expected: Option<String>,
     actor: Option<String>,
     ticket: Option<String>,
 }
+#[derive(Deserialize, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+enum Scope {
+    Project { id: String },
+    Standalone { id: String },
+}
+impl Scope {
+    fn matches(&self, project: Option<&str>) -> bool {
+        match self {
+            Self::Standalone { id } => project.is_none() && plugins::valid_project(id),
+            Self::Project { id } => project == Some(id.as_str()) && plugins::valid_project(id),
+        }
+    }
+}
 // A job never inherits a capability just because a package has compute or output.
 // Direct workbench actions are legacy user input on the trusted same-origin GUI.
 struct Access(Option<std::sync::Weak<Value>>);
 impl Access {
-    fn bind(pool: &Pool, req: &Request, project: Option<&str>) -> Result<Self> {
+    fn bind(pool: &Pool, req: &Request, project: Option<&str>, writing: bool) -> Result<Self> {
+        if req.scope.as_ref().is_some_and(|s| !s.matches(project)) {
+            return Err(DENIED);
+        }
         match (req.actor.as_deref(), req.ticket.as_deref()) {
             (None | Some("human"), None) => Ok(Self(None)),
             (Some("agent"), Some(id)) => {
                 let permit = Self(Some(agent::operation(pool, id).ok_or(DENIED)?));
                 let val = permit.check()?;
-                if project.is_none()
-                    || val["project"].as_str() != project
+                if req.scope.is_none()
+                    || val["project"].as_str().filter(|s| !s.is_empty()) != project
+                    || val["binding"]["scope"] != json!(req.scope)
                     || val["plugin"] != req.id
                     || val["operation"] != req.operation
                     || val["binding"]["generation"] != req.generation
-                    || val["binding"]["document"]
-                        .as_str()
-                        .is_some_and(|d| d != req.document)
-                    || val["output"]
-                        .as_str()
-                        .map(|p| p.strip_prefix("/work/").unwrap_or(p))
-                        != req.output.as_deref()
+                    || val["binding"]["document"] != req.document
+                    // A save may invoke an isolated compute worker before the
+                    // GUI produces the output blob. Only persist can name a target.
+                    || !output_matches(&val, req.output.as_deref(),writing)
                 {
                     return Err(DENIED);
                 }
@@ -85,6 +102,16 @@ impl Access {
         }
     }
 }
+fn output_matches(permit: &Value, requested: Option<&str>, writing: bool) -> bool {
+    if !writing {
+        return requested.is_none();
+    }
+    let Some(path) = permit["output"].as_str() else {
+        return false;
+    };
+    requested == Some(path.strip_prefix("/work/").unwrap_or(path))
+}
+
 fn key(s: &str) -> bool {
     s.len() == 36 && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
 }
@@ -149,12 +176,13 @@ pub async fn run(State(pool): State<Pool>, mut form: Multipart) -> Result<Json<V
 }
 async fn compute(pool: &Pool, form: &mut Multipart) -> Result<Json<Value>> {
     let (req, _guard) = parse(form).await?;
-    let permit = Access::bind(pool, &req, req.workbench.as_deref())?;
+    let permit = Access::bind(pool, &req, req.workbench.as_deref(), false)?;
     let (dir, m) = plugins::active(&req.id, &req.generation, req.workbench.as_deref())?;
     if !m.permits("compute")
         || (!req.files.is_empty() && !m.permits("input"))
         || !m.operations.iter().any(|op| op.id == req.operation)
         || req.output.is_some()
+        || req.destination.is_some()
         || req.project_id.is_some()
     {
         return Err(DENIED);
@@ -222,13 +250,19 @@ pub async fn save(State(pool): State<Pool>, mut form: Multipart) -> Result<Json<
 }
 async fn persist(pool: &Pool, form: &mut Multipart) -> Result<Json<Value>> {
     let (req, _guard) = parse(form).await?;
-    let permit = Access::bind(pool, &req, req.project_id.as_deref())?;
+    let permit = Access::bind(pool, &req, req.project_id.as_deref(), true)?;
     let (_, m) = plugins::active(&req.id, &req.generation, req.project_id.as_deref())?;
+    let mode = m
+        .operations
+        .iter()
+        .find(|op| op.id == req.operation && matches!(op.mode.as_str(), "save" | "export"))
+        .ok_or(DENIED)?
+        .mode
+        .as_str();
     if !m.permits("output")
-        || !m
-            .operations
-            .iter()
-            .any(|op| op.id == req.operation && matches!(op.mode.as_str(), "save" | "export"))
+        || req.workbench.is_some()
+        || req.destination.is_some() != matches!(req.scope, Some(Scope::Standalone { .. }))
+        || req.destination.is_none() && req.project_id.is_none()
     {
         return Err(DENIED);
     }
@@ -242,9 +276,47 @@ async fn persist(pool: &Pool, form: &mut Multipart) -> Result<Json<Value>> {
     let info = {
         let proof = permit.check()?;
         json!({"source":tmp,"projectId":req.project_id,"path":req.output,"expected":req.expected,
+            "scope":req.scope,"plugin":req.id,"document":req.document,"instance":req.instance,
+            "generation":req.generation,"operation":req.operation,"job":req.job,"mode":mode,
+            "destination":req.destination,
             "chat":proof["chat"],"epoch":proof["binding"]["epoch"],"expiry":proof["binding"]["expiry"]})
     };
     let result = local::invoke("persist", info).await.map_err(|_| IO);
     area.close().map_err(|_| IO)?;
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const A: &str = "42a1363a-7fab-4147-803e-ea0d4482e47f";
+    const B: &str = "eca6512f-91a3-439e-99ae-f75b5f8c9afa";
+
+    #[test]
+    fn compute_never_sees_the_delegated_output_and_only_persist_can_use_it() {
+        let permit = json!({"output":"/work/document.dat"});
+        assert!(output_matches(&permit, None, false));
+        assert!(!output_matches(&permit, Some("document.dat"), false));
+        assert!(!output_matches(&permit, None, true));
+        assert!(!output_matches(&permit, Some("other"), true));
+        assert!(output_matches(&permit, Some("document.dat"), true));
+        assert!(!output_matches(&Value::Null, None, true));
+    }
+
+    #[test]
+    fn a_standalone_job_never_resolves_a_project_even_with_the_same_id() {
+        let independent = Scope::Standalone { id: A.into() };
+        let project = Scope::Project { id: A.into() };
+        assert!(independent.matches(None));
+        assert!(!independent.matches(Some(A)));
+        assert!(project.matches(Some(A)));
+        assert!(!project.matches(Some(B)));
+        assert!(!project.matches(None));
+        assert!(!Scope::Standalone { id: "".into() }.matches(None));
+        assert!(
+            serde_json::from_value::<Scope>(json!({"kind":"standalone","id":A,"project":B}))
+                .is_err()
+        );
+    }
 }

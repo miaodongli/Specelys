@@ -2,6 +2,38 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { switchEffort } from '../web/src/library.ts'
 import { Turn, nextThinking, thinkingLabels } from '../web/src/turn.ts'
+import { contextView } from '../web/src/context.ts'
+import { tokenWindow, trigger } from '../agent/capacity.mjs'
+
+test('上下文条按未舍入的当前占用分档，小窗口保留输出空间', () => {
+  const capacity = tokenWindow('deepseek', 'deepseek-flash')
+  assert.equal(capacity, 256000)
+  assert.equal(trigger(capacity), 230400)
+  assert.equal(tokenWindow('glm', 'glm-5.4'), 121600)
+  assert.equal(tokenWindow('custom_a', 'custom', 32000), 30400)
+  for (const [n, color] of [
+    [0, 'green'],
+    [30, 'green'],
+    [31, 'yellow'],
+    [60, 'yellow'],
+    [61, 'red'],
+    [90, 'red'],
+    [91, 'red'],
+    [96, 'red'],
+  ]) {
+    const view = contextView(n * 2560, capacity)
+    assert.equal(view.tone, color)
+    assert.equal(view.danger, n > 90)
+    assert.equal(view.percent, n)
+  }
+  assert.equal(contextView(76801, capacity).tone, 'yellow')
+  assert.equal(contextView(230401, capacity).danger, true)
+  assert.equal(contextView(290000, capacity).width, 100)
+  const turn = new Turn('a', '')
+  turn.usage = { kind: 'context', phase: 'compacting', used: 230400, capacity, estimated: false }
+  turn.cancel()
+  assert.equal(turn.usage.phase, 'cancelled')
+})
 
 test('换模型时保留支持的档位，否则按强度排序取最高，未公开档位不臆造', () => {
   const model = { efforts: ['high', 'low', 'none', 'medium'] }

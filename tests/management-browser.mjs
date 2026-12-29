@@ -18,28 +18,13 @@ await run(async ({ page, project, connect, submit, btn, models, network, shot })
     catalog(),
     manage('enable'),
     catalog(),
-    manage('exclude'),
-    catalog(),
-    manage('enable'),
-    catalog(),
     manage('uninstall'),
     catalog(),
     search,
     { text: '已验证目录与可用操作。' },
   ]
-  await submit(
-    '请依次检查、安装演示插件，核对在此项目中停用、启用、移出、再次启用和卸载时的可用状态。',
-    steps,
-    true,
-  )
-  const expected = [
-    '安装并启用插件',
-    '停用本机插件',
-    '启用插件',
-    '移出当前项目',
-    '启用插件',
-    '卸载本机插件',
-  ]
+  await submit('请依次检查、安装演示插件，核对在全局停用、启用和卸载时的可用状态。', steps, true)
+  const expected = ['安装并启用插件', '停用本机插件', '启用插件', '卸载本机插件']
   for (const [index, label] of expected.entries()) {
     await prompt.getByText(label, { exact: true }).waitFor()
     if (index === 0) await shot('01-confirm')
@@ -55,12 +40,12 @@ await run(async ({ page, project, connect, submit, btn, models, network, shot })
   assert.equal(output(1).installed, false)
   assert.equal(output(1).trusted, false)
   assert.equal(output(1).compatible, true)
-  for (const i of [2, 4, 6, 8, 10, 12]) assert.equal(output(i).ok, true, 'management call ' + i)
-  for (const i of [3, 7, 11]) assert.ok(output(i).data.length, 'discover ' + i)
-  for (const i of [5, 9, 13]) assert.equal(output(i).code, 'plugin_missing')
-  assert.equal(output(14).items[0].installed, false)
+  for (const i of [2, 4, 6, 8]) assert.equal(output(i).ok, true, 'management call ' + i)
+  for (const i of [3, 7]) assert.ok(output(i).data.length, 'discover ' + i)
+  for (const i of [5, 9]) assert.equal(output(i).code, 'plugin_missing')
+  assert.equal(output(10).items[0].installed, false)
   assert(!network.some(([, path]) => path === '/api/plugins/import'))
   console.log(
-    'Catalog install, disable, re-enable, exclude, include and remove with live discovery, one conversation.',
+    'Catalog install, disable, re-enable, and remove with live discovery, one conversation.',
   )
 })

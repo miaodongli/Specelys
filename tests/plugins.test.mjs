@@ -166,7 +166,7 @@ test('升级解包期间服务中断，重启可用旧版本，清理本次暂�
   assert.equal((await s.state()).installedVersion, '1.2.0')
 })
 
-test('同版本换包不能使用旧确认，新安装仅指定项目可用，凭据不能伪造', async (t) => {
+test('旧版显式限定范围仍生效，扩大可用范围不使原先的工程失效，凭据不能伪造', async (t) => {
   const { home, id, headers, url, post, first, state, run } = await sandbox(t, { absent: true })
   const project = crypto.randomUUID(),
     other = crypto.randomUUID()
@@ -216,8 +216,9 @@ test('同版本换包不能使用旧确认，新安装仅指定项目可用，�
     ).status,
     200,
   )
-  assert.equal((await describe(project)).status, 409)
+  assert.equal((await describe(project)).status, 200)
   const updated = await state()
+  assert.equal(updated.generation, record.generation)
   assert.deepEqual(updated.projects, [project, other])
   assert.equal(
     (await post('/api/plugins', { id, generation: updated.generation, action: 'exclude', project }))
@@ -226,6 +227,30 @@ test('同版本换包不能使用旧确认，新安装仅指定项目可用，�
   )
   assert.equal((await run({ fields: { workbench: project } })).status, 403)
   assert.equal((await run({ fields: { workbench: other } })).status, 200)
+  const limited = await state()
+  assert.equal(limited.generation, updated.generation)
+  assert.equal(
+    (await post('/api/plugins', { id, action: 'all', generation: limited.generation })).status,
+    200,
+  )
+  const global = await state()
+  assert.equal(global.generation, limited.generation)
+  assert.equal(global.projects, null)
+  assert.equal((await run({ fields: { workbench: project } })).status, 200)
+  assert.equal((await run()).status, 200)
+  assert.equal(
+    (await post('/api/plugins', { id, action: 'include', generation: global.generation, project }))
+      .status,
+    400,
+  )
+})
+test('无范围安装同时可用于独立工作台和任意全新项目，不创建项目记录', async (t) => {
+  const { state, run, manage, post } = await sandbox(t, { absent: true })
+  assert.equal((await manage('install')).status, 200)
+  assert.equal((await state()).projects, null)
+  assert.equal((await run()).status, 200)
+  assert.equal((await run({ fields: { workbench: crypto.randomUUID() } })).status, 200)
+  assert.equal((await (await post('/api/library', { action: 'index' })).json()).projects.length, 0)
 })
 test('可仅安装、随后启用，修改已核实清单不能扩展能力', async (t) => {
   const { url, id, headers, post, first, state, plugin } = await sandbox(t, { absent: true })
@@ -255,6 +280,49 @@ test('可仅安装、随后启用，修改已核实清单不能扩展能力', as
     { headers },
   )
   assert.equal(res.status, 409)
+})
+test('独立工作台一次性写出凭据固定目录、工作范围和工程，不能变造、重放或新增项目', async (t) => {
+  const { home, post, run, id, state } = await sandbox(t)
+  const folder = join(home, '单次保存')
+  mkdirSync(folder)
+  const scope = { kind: 'standalone', id: crypto.randomUUID() }
+  const form = {
+    scope,
+    document: crypto.randomUUID(),
+    instance: crypto.randomUUID(),
+    job: crypto.randomUUID(),
+    operation: 'save',
+    output: '示例.draw',
+    generation: (await state()).generation,
+  }
+  const target = async () =>
+    (
+      await (
+        await post('/api/library', { action: 'outputTarget', folder, plugin: id, ...form })
+      ).json()
+    ).token
+  const output = (destination, extra = {}) =>
+    run({
+      route: 'save',
+      files: [new File(['drawing'], 'local')],
+      fields: { ...form, destination, ...extra },
+    })
+  const first = await target()
+  assert.ok(first)
+  for (const change of [
+    { document: crypto.randomUUID() },
+    { scope: { ...scope, id: crypto.randomUUID() } },
+    { output: '换名' },
+    { projectId: crypto.randomUUID() },
+  ]) {
+    const r = await output(await target(), change)
+    assert.ok(!r.ok || !(await r.json()).saved)
+  }
+  assert.deepEqual(readdirSync(folder), [])
+  assert.equal((await (await output(first)).json()).saved, true)
+  assert.equal(readFileSync(join(folder, form.output), 'utf8'), 'drawing')
+  assert.ok((await (await output(first)).json()).error)
+  assert.equal((await (await post('/api/library', { action: 'index' })).json()).projects.length, 0)
 })
 
 test('不执行不兼容的计算入口，安装后计算程序被替换时拒绝启动', async (t) => {

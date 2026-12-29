@@ -67,7 +67,7 @@ async fn project_file(Json(req): Json<Value>) -> Result<Response, StatusCode> {
     }
     let size = header["size"]
         .as_u64()
-        .filter(|n| *n <= 100_000_000)
+        .filter(|n| *n <= crate::jobs::LIMIT as u64)
         .ok_or(StatusCode::BAD_GATEWAY)? as usize;
     let chunks = futures_util::stream::try_unfold(
         (bridge, size, permit),

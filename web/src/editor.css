@@ -1,0 +1,124 @@
+.note-tools {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  border-top: 1px solid var(--line);
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  z-index: 2;
+  flex-wrap: wrap;
+}
+.note-tools i {
+  height: 16px;
+  width: 1px;
+  margin: 0 5px;
+  background: var(--line);
+}
+.note-tools .icon {
+  width: 32px;
+  height: 32px;
+}
+.note-tools .icon[aria-pressed='true'] {
+  color: var(--link);
+  background: var(--selected);
+}
+.note-editor .ProseMirror {
+  outline: 0;
+  font-size: 1.03rem;
+  min-height: 42vh;
+  line-height: 1.86;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  overflow-wrap: anywhere;
+  font-variant-ligatures: none;
+  padding: 14px 0 38px;
+}
+.note-editor .ProseMirror :is(h1, h2, h3, h4) {
+  letter-spacing: -0.02em;
+  line-height: 1.45;
+  font-weight: 650;
+  margin: 1.16em 0 0.4em;
+}
+.note-editor .ProseMirror h1 {
+  font-size: 1.55em;
+}
+.note-editor .ProseMirror h2 {
+  font-size: 1.3em;
+}
+.note-editor .ProseMirror p {
+  margin: 0.6em 0;
+}
+.note-editor .ProseMirror :first-child {
+  margin-top: 0;
+}
+.note-editor .ProseMirror:has(> p:only-child > br:only-child):before {
+  content: '输入正文，或用 # 加空格创建标题';
+  color: var(--soft);
+  position: absolute;
+  pointer-events: none;
+  opacity: 0.72;
+}
+.note-editor .ProseMirror blockquote {
+  border-left: 3px solid var(--strong-line);
+  padding-left: 18px;
+  margin-inline: 0;
+  color: var(--subtle);
+}
+.note-editor .ProseMirror :is(ol, ul) {
+  padding-left: 1.6em;
+}
+.note-editor .ProseMirror pre {
+  font-family: var(--mono);
+  font-size: var(--code-size);
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--wash);
+  overflow-x: auto;
+}
+.note-editor .ProseMirror table {
+  border-collapse: collapse;
+  width: 100%;
+  table-layout: fixed;
+  margin: 18px 0;
+}
+.note-editor .ProseMirror :is(td, th) {
+  border: 1px solid var(--strong-line);
+  min-width: 45px;
+  padding: 6px 10px;
+  vertical-align: top;
+  position: relative;
+  text-align: left;
+}
+.note-editor .ProseMirror :is(td, th) > p {
+  margin: 0;
+}
+.note-editor .ProseMirror th {
+  background: var(--wash);
+}
+.note-editor .ProseMirror .selectedCell {
+  background: var(--selection);
+}
+.note-editor .tiptap-mathematics-render {
+  padding: 0.1em 0.2em;
+  cursor: text;
+  max-width: 100%;
+}
+.note-editor .tiptap-mathematics-render:hover {
+  background: var(--wash);
+}
+.note-editor .katex-display {
+  overflow-x: auto;
+}
+.note-editor .ProseMirror-gapcursor {
+  display: none;
+  pointer-events: none;
+  position: absolute;
+}
+.note-editor .ProseMirror-focused .ProseMirror-gapcursor {
+  display: block;
+  border-top: 1px solid;
+  width: 16px;
+}

@@ -15,6 +15,7 @@ export class Turn {
   >()
   locks = new Map<string, () => void>()
   running = 0
+  usage?: import('./context').ContextUsage
   completed = false
   release(id: string) {
     this.locks.get(id)?.()
@@ -72,6 +73,8 @@ export class Turn {
     this.request = undefined
   }
   cancel() {
+    if (this.usage && ['pending', 'compacting'].includes(this.usage.phase))
+      this.usage = { ...this.usage, phase: 'cancelled' }
     this.clearPrompts()
     this.queued = []
     this.supplement?.abort()

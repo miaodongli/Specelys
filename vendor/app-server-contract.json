@@ -1697,6 +1697,13 @@
       "format=int64"
     ]
   },
+  "thread/tokenUsage/updated params tokenUsage.modelContextWindow": {
+    "direction": "receive",
+    "type": "integer|null",
+    "limits": [
+      "format=int64"
+    ]
+  },
   "thread/tokenUsage/updated params tokenUsage.total": {
     "direction": "receive",
     "type": "object",
@@ -1722,6 +1729,10 @@
     "limits": [
       "format=int64"
     ]
+  },
+  "thread/tokenUsage/updated params turnId": {
+    "direction": "receive",
+    "type": "string"
   },
   "turn/completed": {
     "direction": "receive",
@@ -3349,9 +3360,33 @@
     "direction": "send",
     "type": "string"
   },
+  "config model_auto_compact_token_limit": {
+    "direction": "send",
+    "type": "integer",
+    "limits": [
+      "format=int64"
+    ]
+  },
+  "config model_auto_compact_token_limit_scope": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "body_after_prefix",
+      "total"
+    ]
+  },
   "config model_catalog_json": {
     "direction": "send",
     "type": "string"
+  },
+  "config model_post_turn_compact_threshold_percent": {
+    "direction": "send",
+    "type": "integer",
+    "limits": [
+      "format=uint8",
+      "maximum=100",
+      "minimum=0"
+    ]
   },
   "config model_provider": {
     "direction": "send",

@@ -106,7 +106,7 @@ impl Bridge {
 
 enum Control {
     Report(Receipt),
-    Steer(String, bool, oneshot::Sender<bool>),
+    Steer(Steer, oneshot::Sender<bool>),
 }
 
 #[derive(Clone, Copy)]
@@ -397,6 +397,7 @@ async fn report(State(pool): State<Pool>, Json(reply): Json<Receipt>) -> StatusC
 struct Steer {
     #[serde(default)]
     notice: bool,
+    board: Option<Value>,
     session: String,
     text: String,
 }
@@ -415,10 +416,7 @@ async fn steer(State(pool): State<Pool>, Json(request): Json<Steer>) -> StatusCo
         else {
             return StatusCode::CONFLICT;
         };
-        if control
-            .try_send(Control::Steer(request.text, request.notice, send))
-            .is_err()
-        {
+        if control.try_send(Control::Steer(request, send)).is_err() {
             return StatusCode::CONFLICT;
         }
     }
@@ -549,7 +547,11 @@ async fn stream_turn(mut lease: Lease, tx: mpsc::Sender<String>, payload: Value)
 async fn run(lease: &mut Lease, tx: &mpsc::Sender<String>, payload: Value) -> io::Result<Value> {
     // Always own the projected working directory outside the selected project.
     // Rust reclaims it with the bridge even on cancellation or abnormal shutdown.
-    let project = payload["projectId"].as_str().map(str::to_owned);
+    // A standalone scope never becomes a project and cannot resolve a root.
+    let project = payload["projectId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned);
     lease.process(true)?.send(payload).await?;
     let mut acks: HashMap<String, oneshot::Sender<bool>> = HashMap::new();
     // Time this outside the busy bridge. Short projections never flash a label.
@@ -568,7 +570,7 @@ async fn run(lease: &mut Lease, tx: &mpsc::Sender<String>, payload: Value) -> io
                 Control::Report(Receipt {id, result}) => {
                     proc.send(json!({"kind":"report", "id":id, "result":result})).await?;
                 }
-                Control::Steer(text,notice,reply) => {
+                Control::Steer(request,reply) => {
                     if !reply.is_closed() {
                         acks.retain(|_, pending| !pending.is_closed());
                         if acks.len() >= 16 {
@@ -577,7 +579,7 @@ async fn run(lease: &mut Lease, tx: &mpsc::Sender<String>, payload: Value) -> io
                         }
                         proc.steer_seq += 1;
                         let id = format!("steer-{}", proc.steer_seq);
-                        proc.send(json!({"kind":"steer","id":id,"text":text,"notice":notice})).await?;
+                        proc.send(json!({"kind":"steer","id":id,"text":request.text,"notice":request.notice,"board":request.board})).await?;
                         acks.insert(id,reply);
                     }
                 }
@@ -593,7 +595,7 @@ async fn run(lease: &mut Lease, tx: &mpsc::Sender<String>, payload: Value) -> io
                     Some("permission"|"reserve")=>{
                         lease.register_call(&event,project.as_deref())?;
                     }
-                    Some("registry"|"released")=>{}
+                    Some("registry"|"released"|"context")=>{}
                     Some("workspace") => {
                         lease.preparing = event["active"].as_bool().ok_or(io::ErrorKind::InvalidData)?;
                         if lease.preparing {
@@ -778,6 +780,7 @@ for line in sys.stdin:
             steer(
                 State(pool.clone()),
                 Json(Steer {
+                    board: None,
                     notice: false,
                     session: A.into(),
                     text: "continue".into()

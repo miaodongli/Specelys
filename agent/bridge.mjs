@@ -7,7 +7,7 @@ import { models, Account } from './codex/index.mjs'
 import { PublicError } from './providers.mjs'
 import { randomUUID } from 'node:crypto'
 import { takeReferences } from './permissions/resources.mjs'
-import { localBoard } from './permissions/dispatch.mjs'
+import { localBoard, workbenchScope } from './permissions/dispatch.mjs'
 import { fault } from './permissions/policy.mjs'
 import { Session, publicMessage } from './session.mjs'
 import { guardBridge } from './platform/index.mjs'
@@ -65,7 +65,9 @@ async function receive(m) {
               ? persistOutput(m.data)
               : library(
                   m.data,
-                  m.data?.action === 'research' ? await credentialId(m.data.provider) : undefined,
+                  m.data?.action === 'research' || (m.data?.action === 'space' && m.data.provider)
+                    ? await credentialId(m.data.provider)
+                    : undefined,
                 )
         emit({ kind: m.kind, data })
       } catch (e) {
@@ -97,22 +99,25 @@ async function receive(m) {
       // Keys come from the local vault and stay out of the UI and chat records.
       const identity = await credentialId(m.provider)
       let references
-      if (m.projectId && typeof m.text === 'string') {
+      const scope = workbenchScope(m.projectId, m.state?.scope)
+      if (scope && typeof m.text === 'string') {
         const { text, refs } = takeReferences(m.text)
         references = refs
         m.text = text
         const { plugins } = await host({ action: 'registry' })
         m.state = localBoard(plugins, m.state, m.projectId)
       }
-      const ctx = prepareContext(m, identity)
-      if (ctx.projectId) Object.assign(ctx, { references, host })
+      const capabilities = modelCapabilities(m.provider, m.model || models[m.provider])
+      const ctx = prepareContext(m, identity, capabilities.contextWindow)
+      if (scope) Object.assign(ctx, { references, host, scope, projectId: m.projectId || '' })
       // Only the local catalog can authorize a per-turn effort.
-      Object.assign(ctx, modelCapabilities(m.provider, m.model || models[m.provider]))
+      Object.assign(ctx, capabilities)
       if (
         session.config &&
         (session.binding !== identity ||
           session.context?.work !== ctx.work ||
           session.context?.workIdentity !== ctx.workIdentity ||
+          session.context?.scope?.id !== scope?.id ||
           session.context?.conversationId !== ctx.conversationId)
       )
         throw new PublicError('服务、账号或项目已更换，请重新发起对话。')
@@ -136,7 +141,7 @@ async function receive(m) {
       session.report(m)
       break
     case 'steer': {
-      const ok = await session.steer(m.text, m.notice).catch(() => false)
+      const ok = await session.steer(m.text, m.notice, m.board).catch(() => false)
       emit({ kind: 'steered', id: m.id, ok })
       break
     }

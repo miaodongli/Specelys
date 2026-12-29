@@ -40,7 +40,7 @@ import { ApprovalCard, ModePicker, PermissionPanel, usePermissions } from './Per
 import { usePlugins, forProject, type Plugin } from './plugins'
 import { PluginIcon } from './PluginIcon'
 import { Workbench, Frames, Decision } from './Workbench'
-import { Desk } from './desk'
+import { Desk, type DocumentLink } from './desk'
 import { Dialog, Help } from './Panels'
 import { loadAppearance, subscribeAppearance } from './appearance'
 import { ModelPicker } from './ModelPicker'
@@ -50,8 +50,17 @@ import { Activity } from './Activity'
 import { isActivity, promptIndices, shellTag } from './activities'
 import { ProjectDialog, LibraryList } from './Workspace'
 import { useNotebook } from './useNotebook'
-import { selected, forkChat, type Conversation, type Project, type Summary } from './library'
+import {
+  request,
+  selected,
+  forkChat,
+  type Conversation,
+  type Project,
+  type Summary,
+} from './library'
 import { Turn, nextThinking } from './turn'
+import { ContextMeter } from './ContextMeter'
+import { phaseMessage } from './context'
 import { ask, steer, type Call, type Control, type Receipt } from './session'
 import './shell.css'
 import './workspace.css'
@@ -71,11 +80,13 @@ import './brand/lab.css'
 
 const ModelPanel = lazy(() => import('./ModelPanel'))
 const Marketplace = lazy(() => import('./Marketplace'))
+import type { Target } from './space'
+const ResearchSpace = lazy(() => import('./ResearchSpace'))
 const Research = lazy(() => import('./Research'))
 const ProjectFiles = lazy(() => import('./ProjectFiles'))
 type Panel =
   'model' | 'help' | 'project' | 'library' | 'research' | 'permissions' | 'external' | null
-type Action = 'dialog' | 'work' | 'hub' | 'market'
+type Action = 'dialog' | 'work' | 'hub' | 'market' | 'space'
 function Icon({
   title,
   onClick,
@@ -110,6 +121,20 @@ function App() {
   const [renaming, rename] = useState<Summary>()
   const [replay, setReplay] = useState<Replay>()
   const [away, setAway] = useState(false)
+  const [studyTarget, setStudyTarget] = useState<Target>()
+  const [studySide, expandStudy] = useState(false)
+  const [researchVersion, bump] = useState(0)
+  const [loadedSpace, loadSpace] = useState(false)
+  const space = page === 'space'
+  function studyHome() {
+    setPanel(null)
+    loadSpace(true)
+    navigate('space')
+  }
+  function quickResearch() {
+    if (!thread.messages.length) studyHome()
+    else setPanel('research')
+  }
   const [chat, expand] = useState(true)
   const [focus, fullscreen] = useState(false)
   const store = usePlugins()
@@ -121,7 +146,11 @@ function App() {
   useEffect(() => subscribeAppearance(() => desk.syncAppearance()), [desk])
   const [, redraw] = useState(0)
   const refresh = () => redraw((n) => n + 1)
-  const openAfterPick = useRef<Plugin | undefined>(undefined)
+  const [benchProject, setBenchProject] = useState<Project>()
+  const [tools, showTools] = useState(false)
+  const [opening, setOpening] = useState(false)
+  const boardChats = useRef(new Map<string, Conversation>())
+  const serial = useRef(0)
   const [compact, collapse] = useState(false)
   const box = useRef<HTMLTextAreaElement>(null)
   const paneRef = useRef<HTMLElement>(null)
@@ -136,7 +165,13 @@ function App() {
     tasks.current.set(id, task)
     return task
   }
-  const notebook = useNotebook((id) => tasks.current.get(id)?.disconnect())
+  const notebook = useNotebook((id) => {
+    const old = tasks.current.get(id)
+    if (old) {
+      old.disconnect()
+      old.usage = undefined
+    }
+  })
   const { choice: settings, services, thread, project: activeProject, append: msg } = notebook
   const { projectId, id: conversationId, messages } = thread
   const task = taskFor(conversationId, projectId)
@@ -194,20 +229,29 @@ function App() {
   const locked = notebook.loading || restoring
   const anyBusy = [...tasks.current.values()].some((t) => t.request)
   const work = page === 'work',
-    side = work && chat && !focus
+    side = (work && chat && !focus) || (space && studySide)
   const active = desk.current(activeProject)
+  const bench = desk.current(benchProject)
+  const scopeId = desk.scope(benchProject).id
+  const layout = desk.pane(benchProject)
+  if (work && projectId === (benchProject?.id || '')) {
+    boardChats.current.set(scopeId, thread)
+    layout.expanded = chat
+  }
   const state = (): Control => desk.context(latestPlugins.current, activeProject)
   desk.rerender = () => redraw((n) => n + 1)
-  desk.alert = report
+  const [deskIssue, notifyDesk] = useState('')
+  desk.alert = notifyDesk
   desk.reveal = () => {
     if (page === 'dialog') {
+      setBenchProject(activeProject)
       navigate('work')
       expand(true)
     }
   }
   desk.notify = (slot, note) => {
     for (const run of tasks.current.values()) {
-      if (slot.project.id !== run.projectId) continue
+      if ((slot.project?.id || '') !== run.projectId) continue
       const ctrl = run.request
       if (run === task || ctrl) run.record(slot.plugin.name + ' · ' + note)
       if (!ctrl || ctrl.signal.aborted || !run.session || !run.inUse.has(slot.plugin.id)) continue
@@ -219,7 +263,13 @@ function App() {
         (note === '用户已停止当前工程的计算，请不要重新提交已取消的操作。'
           ? '用户已停止当前计算，不要重试。'
           : '本机工程或参数已更新。请重新读取当前版本和参数，丢弃受影响的旧结论。')
-      void steer(run.session, update, ctrl.signal, true)
+      void steer(
+        run.session,
+        update,
+        ctrl.signal,
+        true,
+        desk.context(latestPlugins.current, slot.project),
+      )
         .then(() => {
           if (run.request === ctrl) {
             run.record('已同步人工修改')
@@ -238,7 +288,7 @@ function App() {
   useEffect(() => {
     if (!store.loading && !store.error) {
       desk.reconcile(store.plugins)
-      if (work && !desk.current(activeProject)) navigate('hub')
+      if (work && !desk.current(benchProject) && !opening) workbench()
     }
   }, [store.plugins, store.loading])
   useEffect(() => {
@@ -259,6 +309,8 @@ function App() {
     refresh()
   }
   function navigate(target: Action) {
+    serial.current++
+    setOpening(false)
     showFiles(undefined)
     open(target)
     fullscreen(false)
@@ -271,22 +323,66 @@ function App() {
     navigate('market')
     void store.refresh()
   }
-  async function startTool(plugin: Plugin, project = activeProject) {
-    if (!forProject(plugin, project?.id)) return market(plugin.id)
-    if (!project) {
-      openAfterPick.current = plugin
-      setPanel('project')
-      return
-    }
+
+  function resumeHere() {
+    setBenchProject(activeProject)
+    expand(true)
+    navigate('work')
+  }
+  async function enterBench(project?: Project, plugin?: Plugin, doc?: DocumentLink) {
+    if (locked || opening) return
+    const token = ++serial.current
+    const id = project?.id || ''
+    const key = desk.scope(project).id
+    const live = desk.visible(project).length > 0
+    const prior = live ? boardChats.current.get(key) : undefined
+    const warnings: string[] = []
+    notifyDesk('')
+    setOpening(true)
     report('')
     try {
-      await desk.open(project, plugin)
-      navigate('work')
-      expand(true)
-    } catch (error) {
-      report(fail(error, false))
-      navigate('hub')
+      if (project) notebook.register(project)
+      if (!plugin && project) warnings.push(...(await desk.restore(project, latestPlugins.current)))
+      if (plugin) {
+        if (!forProject(plugin, id)) return market(plugin.id)
+        if (project && !live) await desk.load(project, true)
+        if (token !== serial.current) return
+        if (doc && project) await desk.reopen(project, plugin, doc)
+        else await desk.open(project, plugin)
+      }
+      if (token !== serial.current) return
+      setBenchProject(project)
+      if (desk.current(project)) {
+        const old =
+          prior && notebook.chats.some((c) => c.id === prior.id)
+            ? prior.id === conversationId
+              ? thread
+              : await notebook.restore(prior.id)
+            : prior
+        if (token !== serial.current) return
+        if (!old || old.id !== conversationId || thread.projectId !== id)
+          activate(id, old?.projectId === id ? old : undefined)
+        expand(desk.pane(project).expanded)
+        navigate('work')
+      } else {
+        showTools(true)
+        navigate('hub')
+      }
+      if (warnings.length) desk.alert(warnings.join(' '))
+    } catch (e) {
+      if (token === serial.current) desk.alert(fail(e, false))
+    } finally {
+      if (token === serial.current) setOpening(false)
     }
+  }
+  function moreTools() {
+    showTools(true)
+    navigate('hub')
+    if (benchProject)
+      void desk
+        .load(benchProject)
+        .then(refresh)
+        .catch((e) => report(fail(e, false)))
   }
   function route(id?: string) {
     const hash = id ? '#chat=' + id : ''
@@ -306,7 +402,13 @@ function App() {
       tasks.current.delete(task.id)
     setPanel(null)
     route(chat && chat.messages.length ? next : undefined)
-    navigate(id === projectId && work && active ? 'work' : 'dialog')
+    navigate(
+      space && studySide && id === projectId
+        ? 'space'
+        : work && id === (benchProject?.id || '') && bench
+          ? 'work'
+          : 'dialog',
+    )
     expand(true)
   }
   async function switchTo(operation: () => Promise<void>) {
@@ -539,7 +641,10 @@ function App() {
     let success = false
     try {
       if (!continuation && notebook.different)
-        await msg({ role: 'boundary', text: '已切换模型 · 新上下文' }, settings)
+        await msg(
+          { role: 'boundary', text: '切换至 ' + (settings.model || 'ChatGPT') + ' · 继续当前对话' },
+          settings,
+        )
       if (!(await msg({ role: 'you', text: query }, settings))) {
         task.disconnect()
         type(query)
@@ -548,8 +653,22 @@ function App() {
       }
       ctrl.signal.throwIfAborted()
       if (!task.session) return
+      const editing =
+        space && studySide && studyTarget
+          ? { study: studyTarget.study, page: studyTarget.page, revision: studyTarget.revision }
+          : undefined
+      if (editing) {
+        const link = await request<{ retire: string[] }>(
+          { action: 'space', op: 'selectStudy', study: editing.study, chat: conversationId },
+          false,
+          false,
+          ctrl.signal,
+        )
+        if (link.retire.length) retireTasks(link.retire.filter((id) => id !== conversationId))
+        ctrl.signal.throwIfAborted()
+      }
       const answer = await ask(
-        { ...settings, projectId, conversationId },
+        { ...settings, projectId, conversationId, studyTarget: editing },
         query,
         task.session,
         state(),
@@ -557,9 +676,18 @@ function App() {
         handle,
         (event) => {
           if (task.request !== ctrl || ctrl.signal.aborted) return
-          if (event.kind === 'workspace') task.preparing = event.active
+          if (event.kind === 'context') {
+            const changed = task.usage?.phase !== event.phase
+            task.usage = event
+            if (changed && phaseMessage[event.phase]) {
+              const text = phaseMessage[event.phase]
+              task.record(text)
+              if (event.phase !== 'pending') void msg({ role: 'summary', text })
+            }
+          } else if (event.kind === 'workspace') task.preparing = event.active
           else if (event.kind === 'delta') task.partial += event.text
           else if (event.kind === 'research') {
+            bump((v) => v + 1)
             task.record(event.text)
             void msg({
               role: 'tool',
@@ -608,9 +736,10 @@ function App() {
               return { locked: false }
             }
           }
-          if (foreground() && work) {
+          if (foreground() && (work || space)) {
             selectTab('chat')
-            expand(true)
+            if (space) expandStudy(true)
+            else expand(true)
           }
           return new Promise<object | undefined>((resolve) => {
             task.approvals.set(event.id, { message: event, resolve })
@@ -649,6 +778,7 @@ function App() {
   }
   const folder = activeProject?.displayPath || activeProject?.path
   function workbench() {
+    showTools(false)
     navigate('hub')
     void store.refresh()
   }
@@ -737,10 +867,6 @@ function App() {
                 引用外部资源
               </button>
             )}
-            <button onClick={workbench}>
-              <SquaresFour />
-              打开工作台
-            </button>
             <button onClick={() => market()} disabled={restoring || notebook.loading}>
               <Plugs />
               浏览插件市场
@@ -752,7 +878,7 @@ function App() {
             settings={() => setPanel('permissions')}
           />
           {active && (
-            <button className="text" onClick={() => navigate('work')}>
+            <button className="text" onClick={resumeHere} title={active.snapshot.name}>
               {active.plugin.name}
             </button>
           )}
@@ -812,6 +938,7 @@ function App() {
           )}
         </div>
       </div>
+      <ContextMeter key={conversationId} value={task.usage} hasHistory={!!messages.length} />
     </>
   )
   const prompts = useMemo(() => promptIndices(messages), [messages])
@@ -863,7 +990,7 @@ function App() {
                   </div>
                 ),
               )}
-              {notebook.different && <div className="msg boundary">切换模型后将从新上下文开始</div>}
+
               {!!task.summary && <div className="live-summary">{task.summary}</div>}
               {!!partial && (
                 <div className="msg agent">
@@ -909,7 +1036,18 @@ function App() {
   )
   const pane = (
     <section className="talk" ref={paneRef}>
-      <PaneDivider pane={paneRef} />
+      {space ? (
+        <PaneDivider key="study" pane={paneRef} />
+      ) : (
+        <PaneDivider
+          key={scopeId}
+          pane={paneRef}
+          restored={layout.width}
+          changed={(w) => {
+            layout.width = w
+          }}
+        />
+      )}
       <div className="bar talkTop">
         {logo}
         <b>Agent</b>
@@ -922,7 +1060,7 @@ function App() {
           </button>
         </div>
         <div className="grow" />
-        <Icon title="研究记录" disabled={locked} onClick={() => setPanel('research')}>
+        <Icon title="本对话研究记录" disabled={locked} onClick={quickResearch}>
           <Notebook />
         </Icon>
         <Icon title="新对话" disabled={locked} onClick={reset}>
@@ -931,9 +1069,36 @@ function App() {
         <Icon title="展开对话" onClick={() => navigate('dialog')}>
           <ArrowsOutSimple />
         </Icon>
-        <Icon title="收起 Agent" onClick={() => expand(false)}>
+        <Icon title="收起 Agent" onClick={() => (space ? expandStudy(false) : expand(false))}>
           <Sidebar />
         </Icon>
+      </div>
+      <div className="agent-target">
+        {space ? (
+          <span title={studyTarget?.label}>
+            {studyTarget?.label ? '写入目标 · ' + studyTarget.label : '未指定笔记'} ·{' '}
+            {activeProject?.name || '独立对话'}
+          </span>
+        ) : (
+          <span title={bench?.snapshot.name}>
+            {benchProject?.name || '独立工作台'} · {bench?.plugin.name} · {bench?.snapshot.name}
+          </span>
+        )}
+        <select
+          aria-label="协作对话"
+          disabled={locked}
+          value={notebook.chats.some((c) => c.id === conversationId) ? conversationId : ''}
+          onChange={(e) => (e.target.value ? goChat(e.target.value) : reset())}
+        >
+          <option value="">{activeProject ? '新项目对话' : '新独立对话'}</option>
+          {notebook.chats
+            .filter((c) => c.projectId === projectId)
+            .map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.title}
+              </option>
+            ))}
+        </select>
       </div>
       {chatLog}
       {tab === 'chat' && <div className="sideBottom">{composer}</div>}
@@ -946,7 +1111,7 @@ function App() {
       <div
         className={
           'shell' +
-          (work ? ' work' : '') +
+          (work || space ? ' work' : '') +
           (focus ? ' focus' : '') +
           (side ? ' withAgent' : '') +
           (compact ? ' compact' : '')
@@ -960,7 +1125,7 @@ function App() {
                 <span className="wordmark">Specelys</span>
               </button>
               <div className="grow" />
-              {!work && (
+              {!work && !space && (
                 <Icon title={compact ? '展开侧栏' : '折叠侧栏'} onClick={() => collapse(!compact)}>
                   <SidebarSimple />
                 </Icon>
@@ -996,6 +1161,15 @@ function App() {
               <span>插件</span>
             </button>
             <button
+              className={'navItem' + (space ? ' active' : '')}
+              aria-label="研究记录"
+              title="研究记录"
+              onClick={studyHome}
+            >
+              <Notebook />
+              <span>研究记录</span>
+            </button>
+            <button
               className="navItem library-menu"
               aria-label="项目与历史"
               title="项目与历史"
@@ -1004,7 +1178,7 @@ function App() {
             >
               <Folders />
             </button>
-            {!work && navigation}
+            {!work && !space && navigation}
             <div className="grow" />
             <button
               className="navItem"
@@ -1031,9 +1205,14 @@ function App() {
           <Suspense fallback={null}>
             <Marketplace
               {...store}
-              project={activeProject}
+              project={
+                previousPage.current === 'work' || (previousPage.current === 'hub' && tools)
+                  ? benchProject
+                  : undefined
+              }
               onAction={async (id, action, scope, digest, disabled) => {
                 try {
+                  if (action === 'all') return await store.onAction(id, action)
                   return await desk.manage(id, () =>
                     store.onAction(id, action, scope, digest, disabled),
                   )
@@ -1042,26 +1221,43 @@ function App() {
                   return false
                 }
               }}
-              onOpen={startTool}
+              onOpen={(plugin) =>
+                void enterBench(
+                  previousPage.current === 'work' || (previousPage.current === 'hub' && tools)
+                    ? benchProject
+                    : undefined,
+                  plugin,
+                )
+              }
               initialId={marketId}
               onBack={() =>
-                navigate(previousPage.current === 'work' && !active ? 'hub' : previousPage.current)
+                navigate(previousPage.current === 'work' && !bench ? 'hub' : previousPage.current)
               }
             />
           </Suspense>
         ) : page === 'hub' ? (
           <Workbench
-            plugins={store.plugins.filter((p) => forProject(p, projectId))}
-            loading={store.loading || notebook.loading}
+            plugins={store.plugins}
+            projects={notebook.projects}
+            tools={tools}
+            loading={store.loading || locked || opening}
             error={store.error || error}
             desk={desk}
-            project={activeProject}
-            choose={() => setPanel(activeProject ? 'library' : 'project')}
-            start={startTool}
+            project={tools ? benchProject : undefined}
+            choose={() => setPanel('project')}
+            enter={(project) => void enterBench(project)}
+            start={(plugin, project, doc) => void enterBench(project, plugin, doc)}
+            resume={(plugin, project) => void enterBench(project, plugin)}
             market={market}
-            back={() => navigate('dialog')}
+            back={() =>
+              tools
+                ? bench
+                  ? void enterBench(benchProject, bench.plugin)
+                  : workbench()
+                : navigate('dialog')
+            }
           />
-        ) : !work ? (
+        ) : !work && !space ? (
           <div className={'home' + (newChat ? ' welcome' : '')}>
             {newChat && <LabPaper />}
             <div className="bar homeTop">
@@ -1103,22 +1299,11 @@ function App() {
                 </QuickMenu>
               )}
               {active && (
-                <button
-                  className="resume"
-                  onClick={() => {
-                    navigate('work')
-                    expand(true)
-                  }}
-                >
+                <button className="resume" onClick={resumeHere}>
                   <PluginIcon plugin={active.plugin} compact />
                   {active.plugin.name}
                   <ArrowRight />
                 </button>
-              )}
-              {!active && (
-                <Icon title="打开工作台" onClick={workbench}>
-                  <SquaresFour />
-                </Icon>
               )}
               {activeProject && (
                 <Icon
@@ -1159,7 +1344,12 @@ function App() {
                     <FolderOpen />
                     <span>{activeProject?.name || '选择项目文件夹'}</span>
                   </button>
-                  <button onClick={() => setPanel('research')} disabled={locked} title="研究记录">
+                  <button
+                    onClick={quickResearch}
+                    aria-label="本对话研究记录"
+                    disabled={locked}
+                    title="研究记录"
+                  >
                     <Notebook />
                     研究记录
                   </button>
@@ -1168,16 +1358,36 @@ function App() {
             </section>
           </div>
         ) : null}
+        {loadedSpace && (
+          <Suspense fallback={null}>
+            <ResearchSpace
+              active={space}
+              side={studySide}
+              expand={expandStudy}
+              retire={retireTasks}
+              version={researchVersion}
+              target={setStudyTarget}
+              chat={thread}
+              projects={notebook.projects}
+              chats={notebook.chats}
+              choice={settings}
+              state={state}
+              back={() => navigate('dialog')}
+              quick={quickResearch}
+            />
+          </Suspense>
+        )}
         <Frames
           desk={desk}
-          project={activeProject}
+          project={benchProject}
           visible={work}
           focus={focus}
           fullscreen={fullscreen}
           side={side}
           expand={expand}
           back={() => navigate('dialog')}
-          hub={() => navigate('hub')}
+          hub={moreTools}
+          home={workbench}
           library={() => setPanel('library')}
         />
         {side && pane}
@@ -1211,11 +1421,21 @@ function App() {
           />
         )}
 
-        {desk.prompt && <Decision key={desk.prompt.title} prompt={desk.prompt} />}
-        {(work || page === 'market') && error && (
+        {desk.prompt && (
+          <Decision projects={notebook.projects} key={desk.prompt.id} prompt={desk.prompt} />
+        )}
+        {(work || space || page === 'market') && error && (
           <div role="alert" className="save-error">
             {error}
             <Icon title="关闭提示" onClick={() => report('')}>
+              <X />
+            </Icon>
+          </div>
+        )}
+        {deskIssue && (
+          <div role="alert" className="save-error">
+            {deskIssue}
+            <Icon title="关闭提示" onClick={() => notifyDesk('')}>
               <X />
             </Icon>
           </div>
@@ -1245,15 +1465,11 @@ function App() {
         )}
         {panel === 'project' && (
           <ProjectDialog
-            close={() => {
-              openAfterPick.current = undefined
-              setPanel(null)
-            }}
+            close={() => setPanel(null)}
             added={(p) => {
-              const plugin = openAfterPick.current
-              openAfterPick.current = undefined
-              goProject(p.id, p)
-              if (plugin) void startTool(plugin, p)
+              setPanel(null)
+              if (page === 'hub') void enterBench(p)
+              else goProject(p.id, p)
             }}
           />
         )}
@@ -1273,6 +1489,7 @@ function App() {
               running={anyBusy}
               close={() => setPanel(null)}
               changed={(ids, nextProject) => {
+                bump((v) => v + 1)
                 for (const id of ids) {
                   const activeTurn = tasks.current.get(id)
                   if (!activeTurn) continue

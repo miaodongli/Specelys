@@ -137,13 +137,11 @@ fn dispatch(
         } else {
             None
         };
-        staged.commit(generation, Some(project.ok_or(INVALID)?), false, is_live)?;
+        staged.commit(generation, None, false, is_live)?;
         return Ok(summary);
     }
     let change = match action {
         "enable" => Action::Enable,
-        "include" => Action::Include,
-        "exclude" => Action::Exclude,
         "disable" => Action::Disable,
         "uninstall" => Action::Uninstall,
         _ => return Err(INVALID),
@@ -157,7 +155,7 @@ fn dispatch(
         generation: Some(required(&req, "generation")?.to_owned()),
         sha256: None,
         disabled: false,
-        project: Some(project.ok_or(INVALID)?),
+        project: None,
     }
     .apply()?;
     Ok(json!({}))

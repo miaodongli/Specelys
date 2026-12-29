@@ -1,4 +1,5 @@
 import { Dispatch } from './permissions/dispatch.mjs'
+import { taskCall, taskTool, taskInstructions, startTask, taskProgress } from './task.mjs'
 import {
   managementTools,
   managementInstructions,
@@ -7,8 +8,9 @@ import {
 } from './permissions/tools.mjs'
 import { digest } from './research/records.mjs'
 import { enabled } from './research/records.mjs'
-import { fingerprint } from './research/evidence.mjs'
+import { activations, board } from './research/evidence.mjs'
 import { restricted } from './research/view.mjs'
+import { authorActions } from './research/author.mjs'
 import { researchTool, researchInstructions } from './research/tool.mjs'
 import {
   activeContext,
@@ -62,18 +64,25 @@ export class Session {
       throw new PublicError('连接已更换，请新建会话后重试。')
     }
     const research = context.research && enabled(context.research)
-    const boardKey = fingerprint(request.state)
+    const boardKey = activations(request.state)
+    const incoming = board(request.state)
+    const closed =
+      this.openDocs &&
+      [...this.openDocs].some(([key, entry]) => entry.doc !== incoming.get(key)?.doc)
+
     if (
       this.thread &&
-      (context.scope !== this.context?.scope ||
+      (context.runtimeScope !== this.context?.runtimeScope ||
+        closed ||
         (context.research &&
-          (!research ||
-            boardKey !== this.boardKey ||
+          (boardKey !== this.boardKey ||
+            (this.thread.scoped && this.runtimeStudy !== context.research.study) ||
             this.context.research?.expiry !== context.research.expiry)))
     ) {
       this.resetThread()
       this.question = undefined
     }
+    this.runtimeStudy = context.research?.study
     this.boardKey = boardKey
     if (context.layers)
       text = JSON.stringify({
@@ -143,6 +152,7 @@ export class Session {
     if (!this.thread) {
       const runtime = this.create({
         ...config,
+        capacity: context.capacity,
         // Fail closed. The local project descriptor is never a fallback.
         workFd: context.work ? this.view.shell.fd : this.workspace?.fd,
         ...(this.context.baseUrl ? { baseUrl: this.context.baseUrl } : {}),
@@ -156,6 +166,7 @@ export class Session {
         instructions:
           (research ? researchInstructions + '\n' : '') +
           instructions +
+          (context.window ? '\n' + taskInstructions : '') +
           (context.host ? '\n' + managementInstructions : '') +
           (context.work
             ? '\n当前已选择项目。/work 是普通源码与文档的隔离工作副本，允许命令、读取、编辑，改动提交回项目。原始数据不在副本中。通过 plugin_discover 的 inputs=true 看本地识别结果。用 plugin_call 的 files 传项目相对路径给本机插件，无须也不得用命令读取、提取或重建原始文件。tier 1 按格式选择，tier 2 为元数据线索，冲突或 tier 3 未确认时直接问用户类型和列含义，不要试读或尝试多个插件。'
@@ -163,6 +174,7 @@ export class Session {
 
         tools: [
           ...tools,
+          ...(context.window ? [taskTool] : []),
           ...(context.host ? managementTools : []),
           ...(research ? [researchTool] : []),
         ],
@@ -179,9 +191,14 @@ export class Session {
     this.active = {
       seen: new Set(records.filter((x) => x.text && !x.access).map((x) => x.id)),
       noteCalls: 0,
+      task: context.window && startTask(context.window.task, request.text),
       state: request.state,
       exposed: records.some(restricted),
-      recorded: records.length > 0,
+      recorded:
+        !!context.window?.scopedTask ||
+        !!this.thread.scoped ||
+        context.pairs?.some((p) => p.portable === false) ||
+        records.some((item) => item.kind !== 'plugin'),
       prompts: [...(prior ? [prior] : []), checkText(request.text)],
       transfers: new AbortController(),
     }
@@ -218,15 +235,28 @@ export class Session {
       this.active.timer = setTimeout(() => this.expire(), Math.min(2147483647, left)).unref()
     } else this.finish('error', '研究记录的授权已到期。本轮已停止，请重新发送。')
   }
-  async steer(text, notice = false) {
+  async steer(text, notice = false, current) {
     const active = this.active
     if (!active || (this.config.key && text.includes(this.config.key))) return false
     if (!activeContext(this.context)) return false
     const update = notice ? JSON.stringify({ workbenchEvent: checkText(text) }) : checkText(text)
     if (!(await this.thread.steer(update)) || this.active !== active) return false
     if (notice) {
-      active.exposed = true
-      active.state = undefined
+      const scope = this.context.scope
+      if (
+        current &&
+        scope &&
+        current.scope?.kind === scope.kind &&
+        current.scope.id === scope.id &&
+        Array.isArray(current.plugins)
+      ) {
+        // The notice is delivered to Core, but identifiers and versions only
+        // update the local operation guard. Never serialize this board into a prompt.
+        active.state = current
+      } else {
+        active.exposed = true
+        active.state = undefined
+      }
     } else {
       active.prompts.push(update)
       active.dispatch?.auth.steer()
@@ -269,15 +299,33 @@ export class Session {
     if (!active) return this.thread.reject(id)
     if (!activeContext(this.context))
       return this.finish('error', '研究记录或授权已更新，本轮已停止。')
+    if (tool === 'window_task' && active.task) {
+      return this.thread.respond(id, taskCall(active, args))
+    }
     if (tool === 'research' && this.context.research) {
       active.noteCalls++
       const output = researchCall(this.context, active, args)
       if (output.ok) {
-        active.recorded = true
+        if (['list', 'get', 'review', 'suggest', 'write'].includes(args.action))
+          active.recorded = true
         if (active.retire?.length) {
           this.emit({ kind: 'retire', chats: active.retire })
           active.retire = null
         }
+      }
+      if (authorActions.includes(args?.action)) {
+        const what = {
+          createStudy: '创建课题',
+          selectStudy: '选择工作课题',
+          newPage: '新建笔记',
+          appendPage: '追加笔记',
+          editPage: '修订笔记',
+        }[args.action]
+        this.emit({
+          kind: 'research',
+          text: output.ok ? '已' + what : '未能' + what + '，请核对目标和委托范围。',
+          warning: !output.ok,
+        })
       }
       if (args?.action === 'write' || args?.action === 'review') {
         const count = output.ok
@@ -314,7 +362,7 @@ export class Session {
     }
     if (tool === 'plugin_call' && privateOperation(args))
       return this.thread.respond(id, localOnly())
-    if (active.dispatch && tool === 'plugin_discover' && args.plugin) active.exposed = true
+    // Descriptions are filtered static metadata. Lookup never grants data access.
     if (tool === 'plugin_discover' && args.inputs === true) {
       return this.thread.respond(id, this.view?.catalog(args.offset) ?? failure('no_project'))
     }
@@ -428,11 +476,19 @@ export class Session {
       output = { ok: false, code: 'invalid_receipt' }
     }
     if (call.tool === 'plugin_call' && output.ok && this.active) {
-      this.active.exposed = true
       // Browser document IDs are used locally, never forwarded as receipt fields.
       if (result?.board) this.active.state = result.board
       const active = this.active
       const release = releaseScope(output.data, active.prompts)
+      // Only the projected receipt can reach Core. Never replay a one-turn
+      // disclosure (including derived values authorised by a single prompt).
+      if (
+        release ||
+        typeof output.data?.selected === 'number' ||
+        (output.data && !['summary', 'items', 'status', 'parameters'].includes(output.data.section))
+      )
+        active.exposed = true
+      active.usedPlugin = true
       if (active.dispatch && release && call.binding) {
         const { auth } = active.dispatch
         const { plugin, operation } = call.args
@@ -480,6 +536,7 @@ export class Session {
   }
   reply(call, output) {
     if (call.tool === 'plugin_call' && output.ok && this.active) {
+      taskProgress(this.active, call.args.plugin, output)
       try {
         const refs = researchEvidence(this.context, this.active.state, call.args.plugin, output)
         if (refs.length) output.references = refs.slice(0, 24)
@@ -534,16 +591,16 @@ export class Session {
             : '工作副本未能完整写回项目。请检查文件路径、修改权限或外部修改。'
       }
     }
-    const reset =
-      kind !== 'answer' ||
-      !safePair({ prompts: this.active.prompts, answer: text }) ||
-      this.active.revised ||
-      this.active.exposed ||
-      (this.context?.research && !enabled(this.context.research))
+    this.openDocs = board(this.active.state)
+    const limited = this.active.revised || this.active.exposed
+    const safe = kind === 'answer' && safePair({ prompts: this.active.prompts, answer: text })
+    const retainRuntime = safe && !limited
+    if (this.thread && this.active.recorded) this.thread.scoped = true
     if (kind === 'answer') {
       try {
         remember(this.context, this.active.prompts, text, !this.active.recorded, {
-          skip: reset,
+          skip: limited || !safe,
+          task: this.active.task,
           meter: this.thread?.meter,
           tools: this.active.noteCalls,
         })
@@ -555,7 +612,7 @@ export class Session {
     this.active?.transfers.abort()
     this.active = null
     this.pending.clear()
-    if (reset) this.resetThread()
+    if (!retainRuntime) this.resetThread()
     this.emit({ kind, text })
   }
   close() {

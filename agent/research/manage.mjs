@@ -103,9 +103,9 @@ function addReaders(db, chat, affected) {
     .all(chat))
     for (const id of recipients(db, row.target)) affected.add(id)
 }
-const manualStatus = (kind) =>
+export const manualStatus = (kind) =>
   ['hypothesis', 'inference', 'relation', 'question'].includes(kind) ? 'pending' : 'active'
-function manualScope(s, kind, localOnly, text) {
+export function manualScope(s, kind, localOnly, text) {
   if (kind === 'field') {
     // One researcher-entered scalar. No automatic promotion of a plugin
     // receipt and no disclosure until a separate, explicit field grant.
@@ -119,9 +119,10 @@ function manualScope(s, kind, localOnly, text) {
   return kind === 'field' || localOnly ? { ...s, audience: 'local' } : s
 }
 
-function manageNote(db, s, data, affected) {
+export function manageNote(db, s, data, affected) {
   const n = noteById(db, data.id)
-  if (!n || n.chat !== s.chat || data.expected !== n.status) reject()
+  if (!n || n.chat !== s.chat || (!n.chat && n.study !== s.study) || data.expected !== n.status)
+    reject()
   if (data.op === 'grant') {
     if (
       !s.audience ||
@@ -173,13 +174,17 @@ function manageNote(db, s, data, affected) {
   for (const id of retire(db, n, status[data.op], reason)) affected.add(id)
   if (data.op === 'correct') {
     if (n.stamp) reject()
-    insertNote(db, manualScope(s, n.kind, n.audience === 'local', data.text), {
-      kind: n.kind,
-      source: 'manual',
-      status: manualStatus(n.kind),
-      text: data.text,
-      previous: n.id,
-    })
+    return insertNote(
+      db,
+      manualScope({ ...s, study: n.study }, n.kind, n.audience === 'local', data.text),
+      {
+        kind: n.kind,
+        source: 'manual',
+        status: manualStatus(n.kind),
+        text: data.text,
+        previous: n.id,
+      },
+    )
   }
   if (data.op === 'delete') db.prepare('DELETE FROM research_notes WHERE id=?').run(n.id)
 }
@@ -192,7 +197,8 @@ export function manage(db, chat, data, identity) {
   if (data.op !== 'view') {
     if (s.epoch !== data.epoch) reject()
     ensure(db, chat.id)
-    affected.add(chat.id)
+    // A local edit is not a revocation. The next turn sees additions in the
+    // normal overview. Removing access still interrupts every affected lease.
     switch (data.op) {
       case 'dismiss': {
         if (!uuid(data.note)) reject()
@@ -220,6 +226,7 @@ export function manage(db, chat, data, identity) {
           reject()
         if (s.archived) addReaders(db, chat.id, affected)
         db.prepare('UPDATE research_sessions SET study=? WHERE chat=?').run(study, chat.id)
+        if (study) db.prepare('INSERT OR IGNORE INTO study_chats VALUES(?,?)').run(study, chat.id)
         if (state().archived) addReaders(db, chat.id, affected)
         break
       }
@@ -236,7 +243,11 @@ export function manage(db, chat, data, identity) {
             'SELECT chat FROM research_sessions WHERE study=? UNION SELECT chat FROM research_notes WHERE study=?',
           )
           .all(data.study, data.study))
-          addReaders(db, id, affected)
+          if (id) addReaders(db, id, affected)
+        for (const n of db
+          .prepare('SELECT id FROM research_notes WHERE study=? AND chat IS NULL')
+          .all(data.study))
+          for (const id of readers(db, n.id)) affected.add(id)
         break
       }
       case 'move': {
@@ -271,6 +282,8 @@ export function manage(db, chat, data, identity) {
         break
       }
       case 'forget':
+        db.prepare('DELETE FROM window_turns WHERE chat=?').run(chat.id)
+        affected.add(chat.id)
         break
       case 'add': {
         if (!kinds.includes(data.kind) && data.kind !== 'field') reject()

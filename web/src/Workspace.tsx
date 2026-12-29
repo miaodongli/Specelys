@@ -21,10 +21,12 @@ import { addProject, createFolder, folders, type Project, type Summary } from '.
 
 export function ProjectDialog({
   added,
+  destination,
   reference,
   close,
 }: {
   added?: (p: Project) => void
+  destination?: (folder: string) => void
   reference?: { projects: Project[]; select: (path: string) => void }
   close: () => void
 }) {
@@ -68,6 +70,7 @@ export function ProjectDialog({
     setBusy('save')
     try {
       if (reference) reference.select(path.trim())
+      else if (destination) destination(path.trim())
       else if (added) added(await addProject(path.trim()))
     } catch (e) {
       fail(e instanceof Error ? e.message : '无法添加项目。')
@@ -77,7 +80,7 @@ export function ProjectDialog({
   }
   return (
     <Dialog
-      title={reference ? '引用外部资源' : '添加项目'}
+      title={reference ? '引用外部资源' : destination ? '选择保存文件夹' : '添加项目'}
       close={close}
       locked={busy === 'save' || busy === 'create'}
     >

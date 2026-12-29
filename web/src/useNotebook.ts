@@ -170,9 +170,9 @@ export function useNotebook(discardSession: (id: string) => void) {
     select(next)
     const chat = current.current
     remember(chat.projectId, next)
-    if (chat.messages.length && chat.messages.at(-1)?.role !== 'boundary') {
+    if (chat.messages.length && next && !describes(chat, next)) {
       void append(
-        { role: 'boundary', text: '模型连接已切换，之前的消息仅保留在本机，不发给新模型。' },
+        { role: 'boundary', text: '切换至 ' + (next.model || 'ChatGPT') + ' · 继续当前对话' },
         next,
       )
     }
@@ -280,14 +280,11 @@ export function useNotebook(discardSession: (id: string) => void) {
     loading,
     issue,
     project: projects.find((p) => p.id === thread.projectId),
-    different:
-      !!choice &&
-      !!thread.messages.length &&
-      thread.messages.at(-1)?.role !== 'boundary' &&
-      !describes(thread, choice),
+    different: !!choice && !!thread.messages.length && !describes(thread, choice),
     dismiss: () => warn(''),
     choose,
     changed,
+    register: (p: Project) => setProjects((rows) => [p, ...rows.filter((r) => r.id !== p.id)]),
     visit,
     restore,
     append,

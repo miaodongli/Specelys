@@ -48,7 +48,11 @@ await run(async ({ page, btn, info, project, connect, submit, models, shot, send
     await btn('打开工作台').waitFor({ state: 'visible', timeout: 50000 })
     if (plugin === 'GhostXPS') await btn('返回插件市场').click()
   }
-  await btn('打开工作台').click()
+  await btn('工作台').click()
+  await btn('打开项目工作台 lab').click()
+  await page.getByRole('heading', { name: '可用工具' }).waitFor()
+  await btn('GhostFTIR').click()
+  await btn('展开 Agent').click()
   await page.locator('iframe[title="GhostFTIR 工作台"]').waitFor()
   const read = (section) => call('ghostftir', 'read', { section })
   await submit('请在当前项目寻峰，分别汇报 A、B 的最小峰距、峰数、分析版本和状态。', [
@@ -152,7 +156,7 @@ await run(async ({ page, btn, info, project, connect, submit, models, shot, send
     assert.equal(checked(id).validity, 'stale')
     assert.equal(checked(id).text, undefined)
   }
-  await btn('研究记录').click()
+  await btn('本对话研究记录').click()
   const dialog = page.getByRole('dialog', { name: '研究记录' })
   await dialog.locator('summary').filter({ hasText: label }).filter({ hasText: '已失效' }).waitFor()
   await shot('02-stale')
@@ -207,7 +211,7 @@ await run(async ({ page, btn, info, project, connect, submit, models, shot, send
     assert.equal(row.validity, 'unavailable')
     assert.equal(row.text, undefined)
   }
-  await btn('研究记录').click()
+  await btn('本对话研究记录').click()
   await dialog
     .locator('summary')
     .filter({ hasText: label })

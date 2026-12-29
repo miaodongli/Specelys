@@ -1,7 +1,7 @@
 import { registry, forProject, type Plugin } from './plugins.ts'
 import { readAppearance, type Appearance } from './appearance.ts'
-import type { Project } from './library'
-import type { Call, Control, Receipt } from './session'
+import { request, fileContent, type Project } from './library.ts'
+import type { Call, Control, Receipt, WorkbenchScope } from './session'
 
 type Op = {
   id: string
@@ -25,16 +25,40 @@ type Task = {
   resolve: (r: Reply) => void
 }
 type Job = { ctrl: AbortController; task: Task }
+type Destination = { folder?: string; destinationProject?: string }
+type View = { zoom: number; x: number; y: number; selection: string[] }
+type Tab = { plugin: string; reference?: string; view?: View }
+type Layout = { tabs: Tab[]; selected: string; expanded: boolean; width: number }
+export type DocumentLink = {
+  reference: string
+  plugin: string
+  path: string
+  generation?: string
+  updated: number
+}
+type SavedState = { layout: Layout | null; etag: string | null; documents: DocumentLink[] }
+type Answer = { choice: string; value?: string; destination?: Destination; skip?: string[] }
 export type Prompt = {
+  id?: string
   title: string
   detail: string
   choices: string[]
   filename?: string
-  finish: (choice: string, value?: string) => void
+  standalone?: boolean
+  fixed?: boolean
+  entries?: { id: string; name: string }[]
+  finish: (choice: string, value?: string, destination?: Destination, skip?: string[]) => void
 }
 export type Slot = {
   plugin: Plugin
-  project: Project
+  project?: Project
+  scope: WorkbenchScope
+  reference?: string
+  savedPath?: string
+  hasInput?: boolean
+  saved?: (ok: boolean) => void
+  view?: View
+  views?: boolean
   manifest: Manifest
   instance: string
   document: string
@@ -57,7 +81,7 @@ const stale = () => error('stale', '工程或插件已经切换，请重新查�
 const stopped = () => error('cancelled', '操作已停止，之前完成的工作仍然保留。')
 const uuid = () => crypto.randomUUID()
 const headers = { 'X-SPS': 'workbench' }
-const key = (project: Project, p: Plugin) => project.id + '/' + p.id
+const key = (scope: WorkbenchScope, p: Plugin) => scope.kind + '/' + scope.id + '/' + p.id
 async function describe(p: Plugin, project?: Project): Promise<Manifest> {
   const res = await fetch(
     '/api/plugins/' +
@@ -116,9 +140,76 @@ function setSnapshot(slot: Slot, raw: any) {
 }
 const issue = (plugin: string) => '插件 ' + plugin + ' 未安装或已停用，请在插件市场查看。'
 export class Desk {
+  private readonly standalone: WorkbenchScope = { kind: 'standalone', id: uuid() }
+  scope(project?: Project): WorkbenchScope {
+    return project ? { kind: 'project', id: project.id } : this.standalone
+  }
   slots = new Map<string, Slot>()
   selected = new Map<string, string>()
   opening = new Map<string, Promise<Slot>>()
+  private readonly layouts = new Map<string, SavedState>()
+  private readonly panes = new Map<string, { expanded: boolean; width: number }>()
+  pane(project?: Project) {
+    const id = this.scope(project).id
+    if (!this.panes.has(id)) this.panes.set(id, { expanded: false, width: 0 })
+    return this.panes.get(id)!
+  }
+  documents(project: Project) {
+    return this.layouts.get(project.id)?.documents || []
+  }
+  async load(project: Project, visit = false) {
+    const state = await request<SavedState>({ action: 'workbench', projectId: project.id, visit })
+    const prior = this.layouts.get(project.id)
+    if (!prior || !this.visible(project).length) this.layouts.set(project.id, state)
+    else prior.documents = state.documents
+    return state
+  }
+  async reopen(project: Project, plugin: Plugin, link: DocumentLink, view?: View) {
+    if (plugin.generation !== link.generation || plugin.id !== link.plugin)
+      throw Error('插件版本或安装已变更，请手动打开文件。')
+    const bytes = await fileContent(
+      project.id,
+      { plugin: plugin.id, generation: plugin.generation, reference: link.reference },
+      false,
+      new AbortController().signal,
+    )
+    const slot = await this.open(project, plugin)
+    const op = slot.manifest.operations.find((o) => o.mode === 'open' && o.id === 'open')
+    if (!op) throw Error('此插件需手动打开保存的工程。')
+    const file = new File([await bytes.arrayBuffer()], link.path.split('/').at(-1)!)
+    const result = await this.execute(slot, op.id, {}, [file], 'human')
+    if (!result.ok) throw Error(result.summary || '工程打开失败。')
+    slot.reference = link.reference
+    slot.savedPath = link.path
+    if (view && slot.views) send(slot, { type: 'restoreView', view, document: slot.document })
+    return slot
+  }
+  async restore(project: Project, plugins: Plugin[]) {
+    const { layout, documents } = await this.load(project, true)
+    if (!layout || this.visible(project).length) return []
+    const warnings: string[] = []
+    this.panes.set(project.id, { expanded: layout.expanded, width: layout.width })
+    for (const t of layout.tabs) {
+      const plugin = plugins.find((p) => p.id === t.plugin && forProject(p, project.id))
+      if (!plugin) {
+        warnings.push('有工具未启用，请在插件中检查。')
+        continue
+      }
+      if (this.slots.has(key(this.scope(project), plugin))) continue
+      try {
+        if (t.reference) {
+          const link = documents.find((d) => d.reference === t.reference)
+          if (!link) throw Error('找不到保存的工程，请手动打开。')
+          await this.reopen(project, plugin, link, t.view)
+        } else await this.open(project, plugin)
+      } catch (e) {
+        warnings.push(plugin.name + ' · ' + errorText(e))
+      }
+    }
+    const selected = this.visible(project).find((s) => s.plugin.id === layout.selected)
+    if (selected) this.select(selected)
+    return warnings
+  }
   prompt?: Prompt
   private queue: Promise<void> = Promise.resolve()
   rerender = () => {}
@@ -126,33 +217,37 @@ export class Desk {
   alert = (_msg: string) => {}
   notify = (_slot: Slot, _msg: string) => {}
   current(project?: Project) {
-    return project ? this.slots.get(project.id + '/' + this.selected.get(project.id)) : undefined
+    const scope = this.scope(project)
+    return this.visible(project).find((s) => s.plugin.id === this.selected.get(scope.id))
   }
   visible(project?: Project) {
-    return Array.from(this.slots.values()).filter((s) => s.project.id === project?.id)
+    const scope = this.scope(project)
+    return Array.from(this.slots.values()).filter(
+      (s) => s.scope.kind === scope.kind && s.scope.id === scope.id,
+    )
   }
   select(slot: Slot) {
     if (slot.closed) return
-    this.selected.set(slot.project.id, slot.plugin.id)
+    this.selected.set(slot.scope.id, slot.plugin.id)
     this.rerender()
   }
   private question(fields: Omit<Prompt, 'finish'>, signal?: AbortSignal) {
     const result = this.queue.then(
       () =>
-        new Promise<{ choice: string; value?: string }>((resolve) => {
+        new Promise<Answer>((resolve) => {
           if (signal?.aborted) {
             resolve({ choice: '取消' })
             return
           }
           const dismiss = () => finish('取消')
-          const finish: Prompt['finish'] = (choice, value) => {
+          const finish: Prompt['finish'] = (choice, value, destination, skip) => {
             if (this.prompt?.finish !== finish) return
             signal?.removeEventListener('abort', dismiss)
             this.prompt = undefined
             this.rerender()
-            resolve({ choice, value })
+            resolve({ choice, value, destination, skip })
           }
-          this.prompt = { ...fields, finish }
+          this.prompt = { ...fields, id: uuid(), finish }
           signal?.addEventListener('abort', dismiss, { once: true })
           this.rerender()
         }),
@@ -160,11 +255,17 @@ export class Desk {
     this.queue = result.then(() => {})
     return result
   }
-  private async mount(project: Project, p: Plugin, activate: boolean): Promise<Slot> {
+  private async mount(
+    project: Project | undefined,
+    p: Plugin,
+    activate: boolean,
+    document: string = uuid(),
+  ): Promise<Slot> {
+    const scope = this.scope(project)
     const releaseShared = await hold('sps-active/' + p.id, 'shared')
     let releaseWriter: (() => void) | undefined
     try {
-      releaseWriter = await hold('sps-doc/' + key(project, p), 'exclusive')
+      releaseWriter = await hold('sps-doc/' + key(scope, p), 'exclusive')
       const manifest = await describe(p, project)
       let connected!: (ok: boolean) => void
       const ready = new Promise<boolean>((resolve) => {
@@ -172,10 +273,11 @@ export class Desk {
       })
       const slot: Slot = {
         project,
+        scope,
         plugin: p,
         manifest,
         instance: uuid(),
-        document: uuid(),
+        document,
         snapshot: { name: '未命名工程', dirty: false, current: '', version: 0 },
         ready,
         connected,
@@ -189,7 +291,7 @@ export class Desk {
           releaseShared()
         },
       }
-      this.slots.set(key(project, p), slot)
+      this.slots.set(key(scope, p), slot)
       if (activate || !this.current(project)) this.select(slot)
       else this.rerender()
       const timer = window.setTimeout(() => connected(false), 15000)
@@ -206,9 +308,9 @@ export class Desk {
       throw e
     }
   }
-  async open(project: Project, p: Plugin, activate = true) {
-    if (!forProject(p, project.id)) throw Error(issue(p.name))
-    const k = key(project, p)
+  async open(project: Project | undefined, p: Plugin, activate = true, document?: string) {
+    if (!forProject(p, project?.id)) throw Error(issue(p.name))
+    const k = key(this.scope(project), p)
     const previous = this.opening.get(k)
     if (previous) return previous
     const existing = this.slots.get(k)
@@ -217,7 +319,7 @@ export class Desk {
       if (activate) this.select(existing)
       return existing
     }
-    const pending = this.mount(project, p, activate)
+    const pending = this.mount(project, p, activate, document)
     this.opening.set(k, pending)
     try {
       return await pending
@@ -251,6 +353,8 @@ export class Desk {
         case 'ready':
           if (slot.loaded) break
           slot.loaded = true
+          slot.views = Array.isArray(m.capabilities) && m.capabilities.includes('view/1')
+          if (slot.views) send(slot, { type: 'document', document: slot.document })
           if (Array.isArray(m.capabilities) && m.capabilities.includes('appearance/1')) {
             slot.appearance = appearance
             // A setting may have changed between postMessage and ready.
@@ -262,7 +366,11 @@ export class Desk {
           break
         case 'state':
           setSnapshot(slot, m.state)
+          slot.saved?.(!slot.snapshot.dirty)
           this.rerender()
+          break
+        case 'view':
+          if (slot.views && m.document === slot.document) slot.view = m.view
           break
         case 'changed':
           if (m.affects && typeof m.summary === 'string') this.notify(slot, text(m.summary))
@@ -317,7 +425,8 @@ export class Desk {
           generation: slot.plugin.generation,
           operation: task.op.id,
           job: m.id,
-          workbench: slot.project.id,
+          workbench: slot.project?.id,
+          scope: slot.scope,
           actor: task.actor,
           ticket: task.ticket,
           document: task.document,
@@ -345,12 +454,13 @@ export class Desk {
     if (slot.closed) return
     slot.closed = true
     slot.connected(false)
+    slot.saved?.(false)
     this.stop(slot)
     slot.port?.close()
     slot.release()
-    this.slots.delete(key(slot.project, slot.plugin))
-    if (this.selected.get(slot.project.id) === slot.plugin.id)
-      this.selected.set(slot.project.id, this.visible(slot.project)[0]?.plugin.id || '')
+    this.slots.delete(key(slot.scope, slot.plugin))
+    if (this.selected.get(slot.scope.id) === slot.plugin.id)
+      this.selected.set(slot.scope.id, this.visible(slot.project)[0]?.plugin.id || '')
     this.rerender()
   }
   reconcile(plugins: Plugin[]) {
@@ -359,7 +469,7 @@ export class Desk {
         plugins.some(
           (p) =>
             p.id === slot.plugin.id &&
-            forProject(p, slot.project.id) &&
+            forProject(p, slot.project?.id) &&
             p.generation === slot.plugin.generation,
         )
       )
@@ -388,7 +498,12 @@ export class Desk {
       const { choice } = await this.question(
         {
           title: '工程有未保存的修改',
-          detail: slot.project.name + ' / ' + slot.plugin.name + ' · ' + slot.snapshot.name,
+          detail:
+            (slot.project?.name || '独立工作台') +
+            ' / ' +
+            slot.plugin.name +
+            ' · ' +
+            slot.snapshot.name,
           choices: ['取消', '放弃修改', ...(canSave ? ['保存'] : [])],
         },
         signal,
@@ -418,17 +533,121 @@ export class Desk {
       slot.switching = false
     }
   }
+  async closeBench(project?: Project) {
+    const slots = this.visible(project)
+    if (slots.some((s) => s.switching || !s.loaded)) return false
+    const versions = slots.map((s) => [s.document, s.snapshot.version] as const)
+    const verify = () => {
+      if (
+        this.visible(project).length !== slots.length ||
+        slots.some(
+          (s, i) =>
+            s.closed || s.document !== versions[i][0] || s.snapshot.version !== versions[i][1],
+        )
+      )
+        throw Error('保存期间工程有变动，工作台仍然打开。')
+    }
+    slots.forEach((s) => (s.switching = true))
+    try {
+      if (slots.some((s) => s.running.size)) {
+        const { choice } = await this.question({
+          title: '仍有任务运行',
+          detail: '请先停止计算，再决定是否保存。',
+          choices: ['继续计算', '停止计算'],
+        })
+        if (choice !== '停止计算') return false
+        for (const s of slots)
+          if (s.running.size) {
+            this.stop(s)
+            this.notify(s, '用户已停止当前工程的计算，请不要重新提交已取消的操作。')
+          }
+      }
+      const dirty = slots.filter((s) => s.snapshot.dirty)
+      const entries = slots.filter(
+        (s) => s.snapshot.dirty || (project && !s.reference && s.hasInput),
+      )
+      if (project || dirty.length) {
+        const { choice, skip = [] } = await this.question({
+          title: '关闭工作台',
+          detail:
+            (project?.name || '独立工作台') +
+            ' · ' +
+            (entries.length
+              ? '勾选要保存的工程，未勾选的修改将放弃。'
+              : '保存后可在下次打开项目时恢复布局。'),
+          entries: entries.map((s) => ({
+            id: s.instance,
+            name: s.plugin.name + ' / ' + s.snapshot.name,
+          })),
+          choices: ['取消', '不保存并关闭', '保存进度'],
+        })
+        verify()
+        if (choice === '保存进度') {
+          for (const s of entries) {
+            if (skip.includes(s.instance)) continue
+            const op = s.manifest.operations.find((o) => o.mode === 'save')
+            if (!op) throw Error(s.plugin.name + ' 不支持保存，请先手动导出。')
+            const saved = await this.execute(s, op.id, {}, [], 'human', undefined, undefined, true)
+            if (saved.code === 'cancelled') return false
+            if (!saved.ok) throw Error(saved.summary || '保存失败。')
+            verify()
+            if (saved.version !== s.snapshot.version || (project && !s.reference))
+              throw Error('未能确认工程版本，请核对后再关闭。')
+          }
+          if (project) {
+            const state = this.layouts.get(project.id) || (await this.load(project))
+            verify()
+            const layout: Layout = {
+              ...this.pane(project),
+              selected: this.current(project)?.plugin.id || '',
+              tabs: slots.map((s) => ({
+                plugin: s.plugin.id,
+                reference: s.reference,
+                view: s.reference && !skip.includes(s.instance) ? s.view : undefined,
+              })),
+            }
+            const saved = await request<SavedState>({
+              action: 'workbench',
+              projectId: project.id,
+              etag: state.etag,
+              layout,
+            })
+            this.layouts.set(project.id, saved)
+          }
+        } else if (choice !== '不保存并关闭') return false
+      }
+      verify()
+      for (const s of slots) this.dispose(s)
+      this.panes.delete(this.scope(project).id)
+      return true
+    } catch (e) {
+      this.alert(errorText(e))
+      return false
+    } finally {
+      slots.forEach((s) => (s.switching = false))
+    }
+  }
   async reserve(id: string) {
     return hold('sps-active/' + id, 'exclusive')
   }
   async manage(id: string, action: () => Promise<boolean>) {
-    for (const slot of this.slots.values())
-      if (slot.plugin.id === id && !(await this.close(slot))) return false
-    const release = await hold('sps-active/' + id, 'exclusive')
+    const targets = [...this.slots.values()].filter((s) => s.plugin.id === id)
+    if (targets.some((s) => s.switching)) return false
+    const versions = targets.map((s) => s.snapshot.version)
+    targets.forEach((s) => (s.switching = true))
     try {
-      return await action()
+      for (const s of targets) if (!(await this.beforeSwitch(s, true))) return false
+      if (targets.some((s, i) => s.snapshot.version !== versions[i]))
+        throw Error('确认期间有新修改，已保留工程。')
+      for (const s of targets) this.dispose(s)
+      const release = await hold('sps-active/' + id, 'exclusive')
+      try {
+        return await action()
+      } finally {
+        release()
+      }
     } finally {
-      release()
+      targets.forEach((s) => (s.switching = false))
     }
   }
 
@@ -437,22 +656,55 @@ export class Desk {
       return error('invalid_output', '插件未提供完整的文件。')
     const actor = task.actor
     let path = target?.replace(/^\/work\//, '')
-    if (actor === 'human') {
-      const { choice, value } = await this.question(
+    let destination: Destination | undefined
+    if (actor === 'human' || !slot.project) {
+      const answer = await this.question(
         {
           title: task.op.mode === 'save' ? '保存工程' : '导出文件',
-          detail: slot.project.displayPath || slot.project.path,
-          filename: text(reply.name, 240) || 'result',
+          detail:
+            slot.project?.displayPath ||
+            slot.project?.path ||
+            '独立工作台 · 只允许本次写入，不改变当前工作范围。',
+          filename:
+            path ||
+            (task.op.mode === 'save' && slot.savedPath) ||
+            text(reply.name, 240) ||
+            'result',
+          standalone: !slot.project,
+          fixed: actor === 'agent',
           choices: ['取消', '确认写入'],
         },
         task.ctrl.signal,
       )
-      if (choice !== '确认写入') return stopped()
-      path = value?.trim()
+      if (answer.choice !== '确认写入') return stopped()
+      if (actor === 'human') path = answer.value?.trim()
+      destination = answer.destination
     }
-    if (!path) return error('missing_path', '请指定项目内的文件名。')
-    const write = (expected?: string) =>
-      post(
+    if (!path) return error('missing_path', '请指定文件名。')
+    const write = async (expected?: string) => {
+      const scope = slot.scope
+      const chosen = slot.project
+        ? undefined
+        : await request<{ token: string }>(
+            {
+              action: 'outputTarget',
+              ...destination,
+              scope,
+              plugin: slot.plugin.id,
+              generation: slot.plugin.generation,
+              document: task.document,
+              instance: slot.instance,
+              operation: task.op.id,
+              job: task.id,
+              output: path,
+              expected,
+            },
+            false,
+            false,
+            task.ctrl.signal,
+          )
+      if (slot.closed || task.document !== slot.document) throw Error('工程已切换，未写入。')
+      return post(
         'save',
         {
           id: slot.plugin.id,
@@ -461,7 +713,9 @@ export class Desk {
           job: task.id,
           document: task.document,
           instance: slot.instance,
-          projectId: slot.project.id,
+          projectId: slot.project?.id,
+          destination: chosen?.token,
+          scope,
           actor: task.actor,
           ticket: task.ticket,
           output: path,
@@ -470,12 +724,18 @@ export class Desk {
         [reply.output!],
         task.ctrl.signal,
       )
+    }
     let saved = await write()
     if (saved.conflict) {
       const { choice } = await this.question(
         {
           title: '文件已存在',
-          detail: '确认替换 ' + slot.project.name + ' / ' + path + ' ？',
+          detail:
+            '确认替换 ' +
+            (slot.project?.name || destination?.folder || '所选项目') +
+            ' / ' +
+            path +
+            ' ？',
           choices: ['取消', '覆盖文件'],
         },
         task.ctrl.signal,
@@ -486,7 +746,32 @@ export class Desk {
         return error('conflict', '原文件已在确认期间变化。未覆盖，请核对后再保存。')
     }
     if (!saved.saved) throw Error('文件已改变，请另存或重试。')
-    if (task.op.mode === 'save') send(slot, { type: 'saved', path, version: reply.version })
+    if (
+      task.op.mode === 'save' &&
+      !slot.closed &&
+      task.document === slot.document &&
+      slot.snapshot.version === reply.version
+    ) {
+      if (slot.project && saved.projectId === slot.project.id) {
+        slot.reference = saved.reference
+        slot.savedPath = path
+      }
+      // A write can finish while the researcher is still editing. Only
+      // auto-close once the guest has acknowledged this precise revision.
+      if (slot.switching && slot.snapshot.dirty) {
+        const confirmed = await new Promise<boolean>((resolve) => {
+          const timer = window.setTimeout(() => slot.saved?.(false), 3000)
+          slot.saved = (ok) => {
+            window.clearTimeout(timer)
+            slot.saved = undefined
+            resolve(ok && slot.snapshot.version === reply.version)
+          }
+          send(slot, { type: 'saved', path, version: reply.version })
+        })
+        if (!confirmed)
+          return error('stale', '文件已写入，但插件未确认当前修改已保存，工程仍然打开。')
+      } else send(slot, { type: 'saved', path, version: reply.version })
+    }
     return {
       ok: true,
       code: 'ok',
@@ -508,6 +793,7 @@ export class Desk {
     const op = slot.manifest.operations.find((o) => o.id === operation)
     if (!op) return error('unknown_operation', '未声明该操作，请重新发现插件。')
     if (slot.closed || signal?.aborted) return stopped()
+    if (slot.saved) return error('busy', '等待插件确认保存进度。')
     if (slot.switching && !internal) return error('busy', '正在切换工程。')
     if (
       !Array.isArray(files) ||
@@ -560,7 +846,14 @@ export class Desk {
           text(value?.code, 64) || 'plugin_error',
           text(value?.summary) || '插件未返回有效回执。',
         )
-      if (switching) slot.document = uuid()
+      if (switching) {
+        slot.hasInput = files.length > 0
+        slot.document = uuid()
+        slot.reference = undefined
+        slot.savedPath = undefined
+        slot.view = undefined
+        if (slot.views) send(slot, { type: 'document', document: slot.document })
+      }
       if (saving) return await this.save(slot, task, value, target)
       const result: Receipt = {
         ok: true,
@@ -588,10 +881,11 @@ export class Desk {
   }
   context(plugins: Plugin[], project?: Project): Control {
     return {
+      scope: this.scope(project),
       plugins: plugins
         .filter((p) => forProject(p, project?.id))
         .map((p) => {
-          const s = project && this.slots.get(key(project, p))
+          const s = this.slots.get(key(this.scope(project), p))
           return {
             id: p.id,
             name: p.name,
@@ -638,19 +932,23 @@ export class Desk {
           data: selected || m.operations.map(({ id, title, mode }) => ({ id, title, mode })),
         }
       }
-      if (!project) return error('no_project', '请先在侧栏选择项目文件夹。')
       if (tool !== 'plugin_call' || !args.operation) return error('invalid', '操作无效。')
-      const existing = this.slots.get(key(project, p))
+      const scope = this.scope(project)
+      const existing = this.slots.get(key(scope, p))
       const binding = call.binding
       if (
         binding &&
         (binding.generation !== p.generation ||
-          (binding.document &&
-            (binding.document !== existing?.document ||
-              binding.version !== existing?.snapshot.version)))
+          binding.scope?.kind !== scope.kind ||
+          binding.scope?.id !== scope.id ||
+          (binding.opening
+            ? !!existing
+            : binding.document !== existing?.document ||
+              binding.version !== existing?.snapshot.version))
       )
         return stale()
-      const slot = await this.open(project, p, !existing && foreground())
+      const slot = await this.open(project, p, !existing && foreground(), binding?.document)
+      if (binding && binding.document !== slot.document) return stale()
       if (signal.aborted) return stopped()
       if (foreground() && (!existing || this.current(project) === slot)) this.reveal()
       return await this.execute(

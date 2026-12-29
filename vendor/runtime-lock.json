@@ -63,7 +63,7 @@
       "bytes": 303789,
       "sha256": "e5ff90a8c1114935bd1d81ef0a1276d96b50a2238da56b1e3435a6c5484fe9da"
     },
-    "contractSha256": "3602949fb10a5009530788ba1da28114e157ca0b7eed6f273be2d549ae0b60a3",
+    "contractSha256": "ac57e834993cd663f0781be85ca5c5adb875df633d2e2c97dcb503a498fb6dd5",
     "loginConstraint": "flag"
   },
   "offlineModels": [

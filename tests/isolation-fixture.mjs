@@ -63,7 +63,7 @@ export function makePackage(home, version = '1.0.0', custom = {}) {
     size: bytes.length,
   }
   const dir = join(home, '.specelys', 'market')
-  mkdirSync(dir, { recursive: true })
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
   const archive = join(dir, id + '-' + version + '.tar.gz')
   const publish = () => {
     writeFileSync(archive, bytes)

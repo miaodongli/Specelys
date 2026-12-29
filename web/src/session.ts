@@ -6,8 +6,11 @@ export type Settings = {
   effort?: string
   projectId?: string
   conversationId?: string
+  studyTarget?: { study: string; page?: string; revision?: number }
 }
+export type WorkbenchScope = { kind: 'standalone'; id: string } | { kind: 'project'; id: string }
 export type Control = {
+  scope?: WorkbenchScope
   plugins: {
     id: string
     name: string
@@ -32,7 +35,14 @@ export type Call = {
   args: Operation
   id: string
   workspaceFiles?: File[]
-  binding?: { generation: string; document?: string; version?: number; mode: string }
+  binding?: {
+    generation: string
+    document?: string
+    version?: number
+    mode: string
+    scope?: WorkbenchScope
+    opening?: boolean
+  }
 }
 export type Receipt = {
   ok: boolean
@@ -44,6 +54,8 @@ export type Receipt = {
   mode?: string
   data?: unknown
   board?: Control
+  reference?: string
+  projectId?: string
 }
 
 const headers = { 'Content-Type': 'application/json', 'X-SPS': 'workbench' }
@@ -94,8 +106,14 @@ export function closeSession(session: string) {
   void post('/close', { session }, undefined, true).catch(() => {})
 }
 
-export async function steer(session: string, text: string, signal: AbortSignal, notice = false) {
-  const res = await post('/steer', { session, text, notice }, signal)
+export async function steer(
+  session: string,
+  text: string,
+  signal: AbortSignal,
+  notice = false,
+  board?: Control,
+) {
+  const res = await post('/steer', { session, text, notice, board }, signal)
   if (!res.ok) throw Error('补充指令未送达，请等本轮结束后重新发送。')
 }
 
@@ -183,6 +201,7 @@ export type HostEvent =
   | { kind: 'registry'; action: string; label: string; plugin: string }
   | { kind: 'released'; id: string }
 type Update =
+  | import('./context').ContextUsage
   | { kind: 'workspace'; active: boolean }
   | {
       warning?: boolean
@@ -199,7 +218,7 @@ export async function ask(
   update: (event: Update) => void,
   control?: (event: HostEvent) => Promise<object | undefined>,
 ) {
-  // The runtime owns context. Never replay old user messages on provider changes.
+  // Only send this request. The trusted bridge builds the window history.
   const res = await post('', { ...settings, text, session, state }, signal)
   if (res.status === 409) throw Error('上一次请求还在结束，请稍后重试。')
   if (res.status === 429) throw Error('本机正在处理的会话过多，请稍后重试。')
@@ -246,6 +265,19 @@ export async function ask(
           })
           reporting.add(sent)
           void sent.finally(() => reporting.delete(sent))
+          continue
+        }
+        if (msg.kind === 'context') {
+          if (
+            Number.isSafeInteger(msg.used) &&
+            msg.used >= 0 &&
+            Number.isSafeInteger(msg.capacity) &&
+            msg.capacity > 0 &&
+            msg.capacity <= 256000 &&
+            typeof msg.estimated === 'boolean' &&
+            ['pending', 'compacting', 'compacted', 'ready', 'failed'].includes(msg.phase)
+          )
+            update(msg)
           continue
         }
         if (msg.kind === 'workspace') {

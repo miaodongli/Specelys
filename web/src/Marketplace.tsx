@@ -37,9 +37,7 @@ type Props = {
 }
 
 const actions = {
-  include: '加入当前项目',
-  exclude: '移出当前项目',
-  all: '允许所有项目',
+  all: '在所有工作台启用',
   update: '更新',
   install: '安装',
   enable: '启用',
@@ -70,8 +68,8 @@ function PluginStatus({ plugin, project }: { plugin: Plugin; project?: Project }
         ? '需要修复'
         : installed
           ? enabled
-            ? project && !forProject(plugin, project.id)
-              ? '未在此项目启用'
+            ? !forProject(plugin, project?.id)
+              ? '保留旧版范围限制'
               : plugin.update
                 ? '可更新'
                 : '已启用'
@@ -88,7 +86,7 @@ function PluginDetails({ plugin }: { plugin: Plugin }) {
   const labels: Record<string, string> = {
     compute: '隔离计算，禁止联网',
     input: '读取本次交付的文件',
-    output: '按指令保存至项目',
+    output: '按委托写入本机或项目',
   }
   const permissions = (plugin.permissions || []).map((p) => labels[p] || p)
   const [downloading, setDownloading] = useState(false)
@@ -199,7 +197,7 @@ export default function Marketplace({
     file?: File
     action: 'install' | 'update'
   }>()
-  const [scope, scopeTo] = useState(project ? 'project' : 'all')
+  const [scope, scopeTo] = useState('all')
   const [checking, setChecking] = useState(false)
   const [selected, select] = useState(initialId)
   const file = useRef<HTMLInputElement>(null)
@@ -251,7 +249,7 @@ export default function Marketplace({
     setChecking(true)
     try {
       const info = await preview(source)
-      scopeTo(project ? 'project' : 'all')
+      scopeTo('all')
       showCheck({ info, action, file: typeof source === 'string' ? undefined : source })
     } catch (error) {
       report(error instanceof Error ? error.message : '插件检查失败。')
@@ -261,7 +259,7 @@ export default function Marketplace({
   }
   async function accept() {
     if (!check || locked) return
-    const target = scope !== 'all' ? project?.id : undefined
+    const target = undefined
     showCheck(undefined)
     if (check.file) {
       if (await onImport(check.file, target, check.info.digest, scope === 'only')) {
@@ -270,12 +268,7 @@ export default function Marketplace({
       }
     } else await act(check.action, target, check.info.digest, scope === 'only')
   }
-  async function act(
-    action: PluginAction,
-    target = project?.id,
-    digest?: string,
-    disabled?: boolean,
-  ) {
+  async function act(action: PluginAction, target?: string, digest?: string, disabled?: boolean) {
     if (!plugin || locked || sending.current) return
     sending.current = true
     confirm(false)
@@ -401,13 +394,12 @@ export default function Marketplace({
                     value={scope}
                     onChange={(e) => scopeTo(e.target.value)}
                   >
-                    {project && <option value="project">仅当前项目 · {project.name}</option>}
-                    <option value="all">所有项目</option>
+                    <option value="all">所有工作台 · 不授予文件访问权</option>
                     <option value="only">仅安装，暂不启用</option>
                   </select>
                 </label>
               ) : (
-                <p>更新会影响使用此插件的所有项目，保留原启用范围。</p>
+                <p>更新会影响使用此插件的所有工作台，保留原启用范围。</p>
               )}
               <details>
                 <summary>来源与完整性</summary>
@@ -450,6 +442,11 @@ export default function Marketplace({
                 <PluginStatus plugin={plugin} project={project} />
               </div>
               <p>{plugin.description}</p>
+              {plugin.projects && (
+                <p className="mp-scope">
+                  旧版安装仅允许指定项目使用。保留原限制，或由你选择在所有工作台启用。文件访问仍需单独授权。
+                </p>
+              )}
               <div className="mp-actions">
                 {plugin.installed ? (
                   <>
@@ -457,9 +454,9 @@ export default function Marketplace({
                       <small>
                         {plugin.available ? '请卸载旧版后重新安装。' : '本机缺少兼容的安装包。'}
                       </small>
-                    ) : plugin.enabled && project && !forProject(plugin, project.id) ? (
-                      <button className="primary" disabled={locked} onClick={() => act('include')}>
-                        加入当前项目
+                    ) : plugin.enabled && !forProject(plugin, project?.id) ? (
+                      <button className="primary" disabled={locked} onClick={() => act('all')}>
+                        在所有工作台启用
                       </button>
                     ) : plugin.enabled ? (
                       <>
@@ -477,27 +474,9 @@ export default function Marketplace({
                         >
                           停用
                         </button>
-                        {project && plugin.projects && (
-                          <button
-                            className="outline"
-                            disabled={locked}
-                            onClick={() => act('exclude')}
-                          >
-                            移出当前项目
-                          </button>
-                        )}
-                        {project && !plugin.projects && (
-                          <button
-                            className="outline"
-                            disabled={locked}
-                            onClick={() => act('include')}
-                          >
-                            仅限当前项目
-                          </button>
-                        )}
                         {plugin.projects && (
                           <button className="outline" disabled={locked} onClick={() => act('all')}>
-                            允许所有项目
+                            在所有工作台启用
                           </button>
                         )}
                       </>

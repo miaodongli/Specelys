@@ -3,9 +3,23 @@
   'use strict'
   const waiting = new Map(),
     calls = new Map()
-  let api, port, instance, appearance = null
+  let api,
+    port,
+    instance,
+    currentDocument,
+    appearance = null
+  function view() {
+    if (port && currentDocument && api?.view && api?.restoreView)
+      send({ type: 'view', document: currentDocument, view: api.view() })
+  }
   // Only data crosses the port. The plugin owns its CSS and layout.
-  const sizes = { fontSize: 'font', uiSize: 'ui', subSize: 'sub', metaSize: 'meta', codeSize: 'code' }
+  const sizes = {
+    fontSize: 'font',
+    uiSize: 'ui',
+    subSize: 'sub',
+    metaSize: 'meta',
+    codeSize: 'code',
+  }
   const inks = ['surface', 'text', 'muted', 'border', 'accent', 'wash', 'onAccent']
   function announceAppearance() {
     if (!appearance || !api?.appearanceChanged) return
@@ -66,7 +80,10 @@
     })
   }
   const state = () => {
-    if (api && port) send({ type: 'state', state: api.snapshot() })
+    if (api && port) {
+      send({ type: 'state', state: api.snapshot() })
+      view()
+    }
   }
   const changed = (summary, affects = true) => {
     state()
@@ -75,6 +92,14 @@
   async function receive({ data: m }) {
     if (!m || m.instance !== instance) return
     if (m.type === 'appearance') return applyAppearance(m.appearance)
+    if (m.type === 'document') {
+      currentDocument = m.document
+      return view()
+    }
+    if (m.type === 'restoreView' && m.document === currentDocument) {
+      api.restoreView?.(m.view)
+      return view()
+    }
     if (m.type === 'response') {
       const callback = waiting.get(m.id)
       waiting.delete(m.id)
@@ -125,7 +150,9 @@
   }
   function ready() {
     if (!api || !port) return
-    send({ type: 'ready', capabilities: ['appearance/1'], state: api.snapshot() })
+    const capabilities = ['appearance/1']
+    if (api.view && api.restoreView) capabilities.push('view/1')
+    send({ type: 'ready', capabilities, state: api.snapshot() })
     api.ready?.()
   }
   window.addEventListener('message', (event) => {
@@ -173,6 +200,7 @@
       })
     },
     state,
+    view,
     changed,
   })
 })()

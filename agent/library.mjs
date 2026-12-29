@@ -3,13 +3,34 @@
 import { schema, audienceFor, enabled, sessionState, invalidate } from './research/records.mjs'
 import { expiration, overview } from './research/view.mjs'
 import { manage } from './research/manage.mjs'
+import { migrate } from './research/migration.mjs'
+import { targetFor } from './research/author.mjs'
+import { space } from './research/space.mjs'
 import { operate } from './research/tool.mjs'
 import { observe, fingerprint } from './research/evidence.mjs'
 import { checkText } from './contract.mjs'
 import { Workspace, writeOutput } from './artifacts.mjs'
 import { locations, files } from './platform/index.mjs'
 import { permissionSchema, permissionSettings, storeFor } from './permissions/store.mjs'
+import {
+  openWindow,
+  appendWindow,
+  forkWindow,
+  selectModel,
+  safePair,
+  windowSchema,
+} from './window.mjs'
+export { safePair } from './window.mjs'
 import { DatabaseSync } from 'node:sqlite'
+import { tokenWindow } from './capacity.mjs'
+import {
+  workbenchSchema,
+  chooseOutput,
+  consumeOutput,
+  recordDocument,
+  workbenchState,
+  readDocument,
+} from './workbench.mjs'
 import { randomUUID } from 'node:crypto'
 import { PublicError, isProvider, validModelId } from './providers.mjs'
 import { preparationError } from './errors.mjs'
@@ -26,7 +47,7 @@ function database() {
   const db = new DatabaseSync(locations.privateDatabase())
   try {
     db.exec('PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;')
-    db.exec(ddl + ';' + schema + ';' + permissionSchema)
+    migrate(db, ddl + ';' + schema + ';' + permissionSchema + ';' + windowSchema + workbenchSchema)
     return db
   } catch (e) {
     db.close()
@@ -189,37 +210,7 @@ function forkChat(db, { id, index, length, provider, model }) {
     fork.updated,
     JSON.stringify(prefix),
   )
-  const original = db.prepare('SELECT * FROM contexts WHERE chat=?').get(id)
-  if (original && row.provider === provider && row.model === model) {
-    const pairs = JSON.parse(original.pairs)
-    const lastBoundary = row.messages.findLastIndex((m) => m.role === 'boundary')
-    // An omitted or ineligible reply can leave a hole anywhere in the
-    // displayed log. Match only a recorded user position and its own answer.
-    const confirmed = pairs.filter((pair) => {
-      const { anchor } = pair
-      if (
-        pair.portable === false ||
-        !Number.isSafeInteger(anchor) ||
-        anchor <= lastBoundary ||
-        anchor >= index
-      )
-        return false
-      const message = prefix[anchor]
-      if (message?.role !== 'you' || message.text.trim() !== pair.prompts.at(-1)) return false
-      for (let i = anchor + 1; i < index; i++) {
-        const m = prefix[i]
-        if (m.role === 'agent') return m.text === pair.answer
-        if (m.role === 'you' || m.role === 'boundary') return false
-      }
-      return false
-    })
-    if (confirmed.length)
-      db.prepare('INSERT INTO contexts VALUES(?,?,?)').run(
-        fork.id,
-        JSON.stringify([...JSON.parse(original.scope).slice(0, 5), 0]),
-        JSON.stringify(confirmed),
-      )
-  }
+  forkWindow(db, row, fork, index)
   return { ...fork, title }
 }
 function saveChat(db, chat) {
@@ -253,6 +244,13 @@ function saveChat(db, chat) {
       old.model !== model ||
       messages.slice(existing.length).some((m) => m.role === 'boundary')
     ) {
+      selectModel(
+        db,
+        chat,
+        old,
+        messages.slice(existing.length).some((m) => m.role === 'boundary') &&
+          (old.provider !== provider || old.model !== model),
+      )
       invalidate(db, [id])
       reset = true
     }
@@ -306,9 +304,27 @@ function listFiles(data) {
     workspace.close()
   }
 }
-export async function projectFile({ projectId, path, preview = false }) {
+export async function projectFile({
+  projectId,
+  path,
+  preview = false,
+  reference,
+  plugin,
+  generation,
+}) {
   const { workspace, check } = browserWorkspace(projectId)
   try {
+    if (reference !== undefined) {
+      if (!validId(reference) || preview || path !== undefined) bad()
+      const doc = use((db) =>
+        db
+          .prepare(
+            'SELECT * FROM saved_documents WHERE id=? AND plugin=? AND project=? AND generation IS ?',
+          )
+          .get(reference, plugin, projectId, generation ?? null),
+      )
+      return await readDocument(workspace, check, doc)
+    }
     const bytes = await workspace.readFile(path, preview)
     check()
     return bytes
@@ -320,18 +336,45 @@ export async function projectFile({ projectId, path, preview = false }) {
 }
 
 export function library(data, identity) {
+  if (data.action === 'workbench') {
+    const { workspace, check } = browserWorkspace(data.projectId)
+    try {
+      return use(
+        (db) => workbenchState(db, workspace, check, data),
+        !!data.layout || data.visit === true,
+      )
+    } finally {
+      workspace.close()
+    }
+  }
+  if (data.action === 'outputTarget')
+    return use(
+      (db) =>
+        chooseOutput(
+          db,
+          data,
+          data.destinationProject ? getProject(db, data.destinationProject) : null,
+        ),
+      true,
+    )
   if (data.action === 'listFiles') return listFiles(data)
   if (data.action === 'folders') return folders(data.path)
   if (data.action === 'createFolder') return createFolder(data.path, data.name)
   return use((db) => {
     switch (data.action) {
+      case 'space':
+        return space(db, data, identity)
       case 'permissions':
         return permissionSettings(db, data)
       case 'index': {
         const disks = drives()
         return {
           projects: db
-            .prepare('SELECT * FROM projects ORDER BY rowid DESC')
+            .prepare(
+              `SELECT p.* FROM projects p LEFT JOIN workbench_visits v ON v.project=p.id
+              LEFT JOIN (SELECT projectId,max(updated) AS recent FROM chats GROUP BY projectId) c ON c.projectId=p.id
+              ORDER BY max(coalesce(v.opened,0),coalesce(c.recent,0)) DESC,p.rowid DESC`,
+            )
             .all()
             .map((row) => project(row, disks)),
           chats: db
@@ -354,16 +397,7 @@ export function library(data, identity) {
         if (db.prepare('SELECT 1 FROM chats WHERE id=?').get(id)) chat = readChat(db, id)
         else {
           chat = { id, projectId: data.projectId, messages: [] }
-          if (data.op !== 'view')
-            db.prepare('INSERT INTO chats VALUES(?,?,?,?,?,?,?)').run(
-              id,
-              data.projectId,
-              data.provider,
-              data.model,
-              '新对话',
-              Date.now(),
-              '[]',
-            )
+          if (data.op !== 'view') bad('本对话还没有消息。请直接在研究记录空间创建课题或笔记。')
         }
         if (chat.projectId !== data.projectId) bad()
         return manage(db, chat, data, identity)
@@ -386,14 +420,14 @@ export function library(data, identity) {
       default:
         bad()
     }
-  }, ['addProject', 'saveChat', 'preference', 'renameChat', 'forkChat', 'research', 'permissions'].includes(data.action))
+  }, ['addProject', 'saveChat', 'preference', 'renameChat', 'forkChat', 'research', 'space', 'permissions'].includes(data.action))
 }
 
-// Resume only paired text from this project, this credential and this model.
-// Never replay an executable action, a local file name, Shell receipt or access grant.
+// Only host-verified turns can accompany the current user's request.
 export function prepareContext(
-  { projectId = '', conversationId = '', provider, model = '', state },
+  { projectId = '', conversationId = '', provider, model = '', state, studyTarget },
   identity,
+  declaredWindow,
 ) {
   if (!projectId && !conversationId) return {}
   return use((db) => {
@@ -420,24 +454,28 @@ export function prepareContext(
       audience: audienceFor(chat, identity),
     }
     research.expiry = expiration(db, research)
-    const scope = JSON.stringify([
-      projectId,
-      provider,
-      model || '',
-      research.audience,
-      'research-v1:' + fingerprint(state),
-      research.epoch,
-    ])
-    const row = db.prepare('SELECT * FROM contexts WHERE chat=?').get(conversationId)
-    const pairs =
-      enabled(research) && row?.scope === scope ? JSON.parse(row.pairs).filter(safePair) : []
+    research.target = targetFor(db, research, studyTarget)
+    const capacity = tokenWindow(provider, model, declaredWindow)
+    const window = openWindow(db, chat, identity, research, fingerprint(state), capacity)
     return {
       ...folder,
-      scope,
+      capacity,
+      runtimeScope: JSON.stringify([
+        projectId,
+        conversationId,
+        research.audience,
+        research.epoch,
+        enabled(research),
+      ]),
+      window,
       conversationId,
-      pairs,
+      pairs: window.pairs,
       research,
-      layers: overview(db, research, state),
+      layers: {
+        ...overview(db, research, state),
+        ...(research.target ? { editing: { study: true, page: !!research.target.page } } : {}),
+        ...(window.task ? { task: window.task } : {}),
+      },
     }
   }, !!projectId)
 }
@@ -460,6 +498,9 @@ export function researchCall(ctx, active, args) {
   try {
     const { output, epoch } = use((db) => {
       if (!current(db, s)) bad()
+      const now = sessionState(db, s.chat)
+      if (s.study !== now.study)
+        return { output: { ok: false, code: 'study_changed' }, epoch: now.epoch }
       const output = operate(db, s, active, args)
       return { output, epoch: sessionState(db, s.chat).epoch }
     }, true)
@@ -478,38 +519,22 @@ export function researchEvidence(ctx, state, plugin, output) {
   if (!s || !enabled(s)) return []
   return use((db) => (current(db, s) ? observe(db, s, state, plugin, output) : []), true)
 }
-export function safePair({ prompts, answer }) {
-  try {
-    for (const text of prompts) checkText(text)
-    if (typeof answer !== 'string' || answer.length > 24000) return false
-    for (let i = 0; i < answer.length; i += 2200) checkText(answer.slice(i, i + 2400))
-    return true
-  } catch {
-    return false
-  }
-}
 export function remember(
   ctx,
   prompts,
   answer,
-  portable = true,
-  { skip = false, meter, tools = 0 } = {},
+  portable = !Object.values(ctx?.layers || {}).some(
+    (rows) => Array.isArray(rows) && rows.some((r) => r.kind !== 'plugin'),
+  ),
+  { skip = false, meter, tools = 0, task } = {},
 ) {
-  if (!ctx?.scope || !prompts.length || !answer) return
-  if (!enabled(ctx.research)) return
-  skip ||= !safePair({ prompts, answer })
-  const pairs = [...ctx.pairs, { prompts, answer, ...(portable ? {} : { portable: false }) }]
-  let size = 0
-  for (let i = pairs.length - 1; i >= 0; i--) {
-    size += pairs[i].answer.length + pairs[i].prompts.join('').length
-    if (i < pairs.length - 1 && size > 24000) {
-      pairs.splice(0, i + 1)
-      break
-    }
-  }
+  if (!ctx?.window || !prompts.length || !answer) return
+  const w = ctx.window
+  const pair = { prompts, answer, ...(portable ? {} : { portable: false }) }
+  skip ||= !safePair(pair)
   use((db) => {
     const chat = readChat(db, ctx.conversationId)
-    const [projectId, provider, model, , , epoch] = JSON.parse(ctx.scope)
+    const { project: projectId, provider, model, epoch } = w
     if (!current(db, ctx.research)) return
     if (chat.projectId !== projectId || chat.provider !== provider || chat.model !== model) return
     // Only the latest turn's numeric counters. Never store provider wire data.
@@ -526,15 +551,9 @@ export function remember(
     else db.prepare('DELETE FROM research_usage WHERE chat=?').run(ctx.conversationId)
     if (skip || ctx.research.epoch !== epoch) return
     const anchor = chat.messages.findLastIndex((m) => m.role === 'you')
-    if (anchor >= 0 && chat.messages[anchor].text.trim() === prompts.at(-1))
-      pairs.at(-1).anchor = anchor
-    db.prepare('INSERT OR REPLACE INTO contexts VALUES(?,?,?)').run(
-      ctx.conversationId,
-      ctx.scope,
-      JSON.stringify(pairs),
-    )
+    if (anchor >= 0 && chat.messages[anchor].text.trim() === prompts.at(-1)) pair.anchor = anchor
+    appendWindow(db, w, pair, task)
   }, true)
-  if (!skip && ctx.research.epoch === JSON.parse(ctx.scope)[5]) ctx.pairs = pairs
 }
 // Match file identity, not a user-supplied suffix. A plugin export renamed
 // inside the same filesystem must remain private. Read in autocommit mode so
@@ -560,8 +579,19 @@ function withLocalOutputs(fn) {
 }
 
 // Internal bridge only. A public library action can never name a source file.
-export function persistOutput({ projectId, source, path, expected, chat, epoch, expiry }) {
-  const { work, workIdentity } = use((db) => checkedWork(db, getProject(db, projectId)), true)
+export function persistOutput(request) {
+  const { projectId, source, path, expected, chat, epoch, expiry, plugin, mode } = request
+  const {
+    work,
+    workIdentity,
+    projectId: savedIn,
+  } = use(
+    (db) =>
+      request.destination
+        ? consumeOutput(db, { ...request, output: path })
+        : { ...checkedWork(db, getProject(db, projectId)), projectId },
+    true,
+  )
   const workspace = new Workspace(work)
   const check = () => {
     verifyWorkFd(work, workIdentity, workspace.fd)
@@ -570,13 +600,21 @@ export function persistOutput({ projectId, source, path, expected, chat, epoch, 
   try {
     check()
     workspace.protect(protectedProjectPaths(work))
-    return writeOutput(workspace, path, source, expected, check, undefined, (st) => {
+    const result = writeOutput(workspace, path, source, expected, check, undefined, (st) => {
       use(
         (db) =>
           db.prepare('INSERT OR IGNORE INTO local_only_files VALUES(?)').run(localIdentity(st)),
         true,
       )
     })
+    if (result.saved && savedIn && mode === 'save' && plugin) {
+      result.reference = use(
+        (db) => recordDocument(db, workspace, savedIn, plugin, path, request.generation),
+        true,
+      )
+      result.projectId = savedIn
+    }
+    return result
   } catch {
     bad('保存失败，请检查子目录是否存在、文件名和项目权限。不能写入链接或受保护的目录。')
   } finally {

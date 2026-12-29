@@ -1,6 +1,10 @@
 # 维护 SPS 包内的 Codex Core
 
-## 0.17 的兼容范围
+## 0.19 的兼容范围
+
+沿用 0.180.0 的程序、上游提交和原有许可。将原生压缩的总量阈值、作用范围、轮末阈值和窗口用量字段纳入协议检查。只变更投影及其摘要。候选验证要检查 90% 工具安全点和 96% 轮末压缩、上下文压缩失败与取消、两次换模型和撤权后重建。用量事件的 `last` 用于窗口，`total` 只用于辨别累计报告。详见[窗口与研究记录](research-context.md)。
+
+## 0.17 起的兼容范围
 
 当前锁定 0.180.0，SPS 只扩展适配层和应用逻辑。新增的 `thread/compact/start`、`turn/started`、`thread/tokenUsage/updated`、内置记忆与外部记忆导入开关已写入[协议投影](../../scripts/core/protocol.mjs)和[快照](../../vendor/app-server-contract.json)。升级时要重跑[真实压缩、撤权和转接缓存回归](../../tests/research-core.test.mjs)。不要只以启动成功或收到压缩通知判定通过。检查用户侧连续性和模拟接收端实际收到的文本。
 

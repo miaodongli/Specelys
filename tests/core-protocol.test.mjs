@@ -52,6 +52,10 @@ test('拒绝删除方法、必填变化、结果类型漂移、工具形状或�
   for (const [path, transform] of [
     ['thread/inject_items', () => undefined],
     ['thread/compact/start params threadId', () => undefined],
+    ['config model_auto_compact_token_limit', () => undefined],
+    ['config model_auto_compact_token_limit_scope', () => undefined],
+    ['config model_post_turn_compact_threshold_percent', () => undefined],
+    ['thread/tokenUsage/updated params tokenUsage.modelContextWindow', () => undefined],
     ['thread/tokenUsage/updated params tokenUsage.last.inputTokens', () => undefined],
     ['turn/started params turn.id', () => undefined],
     ['config features.memories', () => undefined],

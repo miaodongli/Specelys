@@ -366,7 +366,29 @@ test('助手只能就可见的记录提议关联。本机决定课题，不回�
   assert.equal(b.ui().suggestions.length, 0)
   assert.equal(suggest().ok, false)
 })
-test('长会话按职责保留重点，历史窗口截断，更多记录按需分页，工程身份或版本改变不重放原答', (t) => {
+test('新增手工笔记、课题不打断会话，关闭长期记忆仍可续聊，主动清空仍生效', (t) => {
+  const c = setup(t).chat()
+  const ctx = c.context()
+  remember(ctx, ['不要调整前景'], '接下来调整远景')
+  for (const change of [
+    c.ui('add', { kind: 'task', text: '本机记录', localOnly: true }),
+    c.ui('createStudy', { name: '演示课题' }),
+  ]) {
+    assert.deepEqual(change.retire, [])
+    assert.equal(change.session.epoch, ctx.research.epoch)
+  }
+  assert.ok(activeContext(ctx))
+  c.ui('enable', { enabled: false })
+  remember(c.context(), ['继续'], '这是第二轮')
+  assert.deepEqual(
+    c.context().pairs.map((p) => p.answer),
+    ['接下来调整远景', '这是第二轮'],
+  )
+  c.ui('forget')
+  assert.deepEqual(c.context().pairs, [])
+})
+
+test('长会话按预算选取交流，更多记录按需分页，工程身份或版本改变不重放依赖旧现场的回答', (t) => {
   const { chat } = setup(t),
     a = chat()
   const anchors = ['purpose', 'identity', 'constraint', 'hypothesis', 'evidence', 'question']
@@ -400,8 +422,14 @@ test('长会话按职责保留重点，历史窗口截断，更多记录按需�
   const board = (version, document = doc) => ({ plugins: [{ id: 'lab', version, document }] })
   const current = a.context(board(5))
   for (let i = 0; i < 40; i++) remember(current, ['问题' + i], '答' + i + '。'.repeat(1100), false)
-  assert.ok(a.context(board(5)).pairs.length < 23)
-  assert.equal(a.context(board(5)).pairs.at(-1).prompts[0], '问题39')
+  assert.equal(a.context(board(5)).pairs.length, 40)
+  for (let i = 40; i < 100; i++)
+    remember(current, ['问题' + i], '答' + i + '。'.repeat(1100), false)
+  assert.ok(a.context(board(5)).pairs.length < 100)
+  assert.equal(a.context(board(5)).pairs.at(-1).prompts[0], '问题99')
+  const reduced = prepareContext({ ...a.data, state: board(5) }, account, 32000)
+  assert.ok(reduced.pairs.length > 0 && reduced.pairs.length < a.context(board(5)).pairs.length)
+  assert.equal(reduced.pairs.at(-1).prompts[0], '问题99')
   for (const state of [board(6), board(5, crypto.randomUUID()), undefined])
     assert.equal(a.context(state).pairs.length, 0)
 })

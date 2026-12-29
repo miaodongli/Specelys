@@ -42,7 +42,7 @@ const labels: Record<string, string> = {
   ended: '已结束',
   archived: '已归档',
 }
-const categories = [
+export const categories = [
   'purpose',
   'task',
   'constraint',
@@ -57,7 +57,7 @@ const categories = [
   'question',
   'field',
 ]
-const name = (v: string) => labels[v] || v
+export const name = (v: string) => labels[v] || v
 type Grant = {
   id: number
   target: string
@@ -76,7 +76,9 @@ type Item = {
   access?: string
   refs?: string[]
 }
-type Row = Item & {
+export type Row = Item & {
+  chat?: string
+  pages?: { page: string; revision: number }[]
   local: boolean
   at?: number
   study?: string
@@ -217,7 +219,7 @@ function GrantForm({
     </form>
   )
 }
-function Entry({
+export function Entry({
   row,
   info,
   edit,
@@ -226,7 +228,13 @@ function Entry({
   model,
 }: {
   row: Row
-  info: Info
+  info: {
+    entries: Row[]
+    studies: { id: string; name: string }[]
+    connected: boolean
+    space?: boolean
+    pages?: { id: string; title: string }[]
+  }
   edit: Edit
   projects: Project[]
   chats: Summary[]
@@ -268,6 +276,14 @@ function Entry({
         {row.study && ' · ' + info.studies.find((x) => x.id === row.study)?.name}
         {row.local ? ' · 仅本机' : !row.current && ' · 其他模型或账号'}
       </p>
+      {row.chat && info.space && (
+        <p>来源对话　{chats.find((c) => c.id === row.chat)?.title || '本机历史对话'}</p>
+      )}
+      {row.pages?.map((p) => (
+        <p key={p.page}>
+          引用笔记　{info.pages?.find((x) => x.id === p.page)?.title} · 修订 {p.revision}
+        </p>
+      ))}
       {row.reason && <p>理由　{row.reason}</p>}
       {row.previous && <p>修订自　{ref(row.previous)}</p>}
       {row.refs?.map((id) => (
@@ -287,7 +303,9 @@ function Entry({
         {(live || row.status === 'review') && toggle('reject', '否决')}
         {live && <button onClick={() => void save('withdraw')}>撤销</button>}
         {info.connected && live && checked && !pending && toggle('grant', '授权')}
-        {toggle('delete', '删除')}
+        {info.space
+          ? live && <button onClick={() => void save('review')}>标为待复核</button>
+          : toggle('delete', '删除')}
       </div>
       {action === 'grant' && (
         <GrantForm projects={projects} chats={chats} save={save} model={model} />
@@ -399,12 +417,17 @@ export default function Research({
     try {
       const next = await load(op, args)
       show(next)
-      if (next.retire.length) changed(next.retire, next.session.projectId)
+      if (op !== 'view') {
+        changed(next.retire, next.session.projectId)
+        const channel = new BroadcastChannel('sps-library')
+        channel.postMessage('changed')
+        channel.close()
+      }
       report(
         op === 'view'
           ? '已刷新'
           : op === 'forget'
-            ? '已清空模型近期问答，保留研究记录和聊天显示'
+            ? '已清空窗口的恢复记录和临时任务，保留研究记录和聊天显示'
             : '已更新研究记录',
       )
       return true
@@ -451,9 +474,7 @@ export default function Research({
         </div>
         {error && <div role="alert">{error}</div>}
         {running && (
-          <p className="r-flag">
-            当前任务正在运行。调整记录或权限会停止受影响的任务并清空相应队列。
-          </p>
+          <p className="r-flag">当前任务正在运行。撤回授权或修订依据时，会停止受影响的任务。</p>
         )}
         {info && s && (
           <fieldset disabled={busy}>

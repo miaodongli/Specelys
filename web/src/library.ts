@@ -167,7 +167,7 @@ export function files(
 }
 export async function fileContent(
   projectId: string,
-  path: string,
+  path: string | { reference: string; plugin: string; generation?: string },
   preview: boolean,
   signal: AbortSignal,
 ) {
@@ -178,7 +178,7 @@ export async function fileContent(
     credentials: 'omit',
     redirect: 'error',
     signal,
-    body: JSON.stringify({ projectId, path, preview }),
+    body: JSON.stringify({ projectId, ...(typeof path === 'string' ? { path } : path), preview }),
   })
   if (!response.ok || response.headers.get('content-type') !== 'application/octet-stream') {
     const result = await response.json().catch(() => null)

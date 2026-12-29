@@ -13,8 +13,7 @@ export function board(state) {
     }
   return items
 }
-export const fingerprint = (state) => {
-  const documents = [...board(state)].sort(([a], [b]) => a.localeCompare(b))
+export const activations = (state) => {
   // The bridge merges enabled activations from the host before assembling
   // the prompt. Even an idle plugin can have changed its operation schema.
   const installed = Array.isArray(state?.plugins)
@@ -23,7 +22,11 @@ export const fingerprint = (state) => {
         .map((p) => [p.id, p.generation])
         .sort(([a], [b]) => a.localeCompare(b))
     : []
-  return digest(installed.length ? [documents, installed] : documents)
+  return digest(installed)
+}
+export const fingerprint = (state) => {
+  const documents = [...board(state)].sort(([a], [b]) => a.localeCompare(b))
+  return digest([documents, activations(state)])
 }
 
 // A new workspace version makes old checks uncertain until the plugin
@@ -64,9 +67,10 @@ export function observe(db, scope, state, plugin, out) {
   for (const info of stamps) {
     const stamp = JSON.stringify(info)
     const found = db
-      .prepare('SELECT id,status FROM research_notes WHERE chat=? AND audience=? AND stamp=?')
+      .prepare('SELECT id,status,study FROM research_notes WHERE chat=? AND audience=? AND stamp=?')
       .get(scope.chat, scope.audience, stamp)
-    if (found && found.status !== 'active') continue
+    if (found && (found.status !== 'active' || (found.study && found.study !== scope.study)))
+      continue
     const text =
       info.plugin +
       ' · ' +

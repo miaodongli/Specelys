@@ -150,9 +150,11 @@ export function modelCapabilities(provider, id = '') {
       else return isCustom(provider) ? { efforts: [] } : apiReasoning(provider, id)
     }
     if (!choice) return { efforts: [] }
-    return choice.defaultEffort
-      ? { efforts: choice.efforts, defaultEffort: choice.defaultEffort }
-      : { efforts: choice.efforts }
+    return {
+      efforts: choice.efforts,
+      ...(choice.defaultEffort ? { defaultEffort: choice.defaultEffort } : {}),
+      ...(choice.contextWindow ? { contextWindow: choice.contextWindow } : {}),
+    }
   } catch (e) {
     throw e instanceof PublicError ? e : error(storageProblem)
   }

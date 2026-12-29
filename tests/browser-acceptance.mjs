@@ -36,6 +36,7 @@ await run(async ({ page, btn, info, project, connect, submit, shot, models, rest
     'research',
     'resource_access',
     'view_image',
+    'window_task',
     'write_stdin',
   ]
   for (const model of models) assert.deepEqual([...model.tools].sort(), expected)
@@ -60,7 +61,13 @@ await run(async ({ page, btn, info, project, connect, submit, shot, models, rest
   await connect('OpenAI API')
   await submit('只回答第二条消息。', [{ text: '独立模型切换通过。' }])
   assert.equal(models.at(-1).model, 'gpt-5.4-mini')
-  assert.doesNotMatch(JSON.stringify(models.at(-1).input), /source\.txt/)
+  const replay = readFileSync(
+    join(local(info.home), 'request-' + models.at(-1).n + '.json'),
+    'utf8',
+  )
+  assert.match(replay, /source\.txt/)
+  assert.match(replay, /已完成本机读写检查/)
+  assert.doesNotMatch(replay, /SPS FILE|function_call_output|cat source\.txt/)
   await restart(hash)
   await page.getByText('独立模型切换通过。', { exact: true }).waitFor()
   await btn('选择模型').click()

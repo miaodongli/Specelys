@@ -74,7 +74,9 @@ async function fixture(t, provider = 'openai') {
       total_tokens: 846,
       input_tokens_details: { cached_tokens: 24 },
       output_tokens_details: { reasoning_tokens: 0 },
+      ...item.testUsage,
     }
+    delete item.testUsage
     for (const ev of [
       { type: 'response.created', response: { id, status: 'in_progress' } },
       { type: 'response.output_item.added', output_index: 0, item },
@@ -89,7 +91,7 @@ async function fixture(t, provider = 'openai') {
   process.env.HOME = home
   process.env.SPS_TEST_RESPONSES_URL = 'http://127.0.0.1:' + server.address().port
   let pending
-  const session = new Session((event) => {
+  const listen = (event) => {
     events.push(event)
     if (event.kind === 'answer') pending.resolve(event.text)
     if (event.kind === 'error') {
@@ -105,7 +107,8 @@ async function fixture(t, provider = 'openai') {
       )
       pending.reject(Error(event.text))
     }
-  })
+  }
+  let session = new Session(listen)
   t.after(() => {
     session.close()
     server.closeAllConnections()
@@ -151,8 +154,155 @@ async function fixture(t, provider = 'openai') {
       .catch(pending.reject)
     return done
   }
-  return { session, start, ui, context, chat, save, bodies, replies, events, paths }
+  function choose(provider, model) {
+    session.close()
+    session = new Session(listen)
+    Object.assign(chat, { provider, model })
+    Object.assign(data, { provider, model })
+    chat.messages.push({ role: 'boundary', text: '切换模型' })
+    save()
+  }
+  return {
+    get session() {
+      return session
+    },
+    start,
+    ui,
+    context,
+    chat,
+    save,
+    bodies,
+    replies,
+    events,
+    paths,
+    choose,
+  }
 }
+
+test(
+  '任务工具在记忆关闭时可用，保留用户原话和方案，禁止伪造用户约束和操作结果',
+  { timeout: 20000 },
+  async (t) => {
+    const f = await fixture(t)
+    f.ui('enable', { enabled: false })
+    f.replies.push(
+      call('window_task', {
+        action: 'update',
+        goal: '调整远景',
+        constraints: '别动近景',
+        plan: '远处用浅色',
+        next: '试第二种构图',
+      }),
+      call('window_task', { action: 'update', constraints: '伪造授权', completed: '写入成功' }),
+      say('好'),
+      say('继续'),
+    )
+    await f.start('调整远景，别动近景')
+    assert.ok(f.bodies[0].tools.some((t) => t.name === 'window_task'))
+    assert.ok(!f.bodies[0].tools.some((t) => t.name === 'research'))
+    f.choose('deepseek', 'deepseek-flash')
+    await f.start('第二个')
+    const restored = JSON.stringify(f.bodies.at(-1).input)
+    for (const value of ['远处用浅色', '别动近景', '试第二种构图'])
+      assert.ok(restored.includes(value), value)
+    assert.doesNotMatch(restored, /伪造授权|写入成功/)
+  },
+)
+
+test(
+  '真实 Core 中跨供应商往返，共享公开交流而不转移模型私有内容、工具结果或显示历史',
+  { timeout: 30000 },
+  async (t) => {
+    const f = await fixture(t, 'deepseek')
+    const state = {
+      plugins: [{ id: 'layout', name: '布局', document: crypto.randomUUID(), version: 4 }],
+    }
+    f.chat.messages.push({ role: 'tool', text: 'LOCAL_ARTIFACT_625' })
+    f.save()
+    f.replies.push(
+      call('plugin_call', { plugin: 'layout', operation: 'arrange' }),
+      say('方案 PLAN_7122'),
+      say('进度 STEP_932'),
+      say('接着做'),
+    )
+    const first = f.start('目标 GOAL_771', state)
+    const e = await nextCall(f)
+    f.session.report({
+      id: e.id,
+      result: { ok: true, code: 'ok', version: 4, summary: 'LOCAL_RESULT_773', board: state },
+    })
+    await first
+    f.choose('openai', 'gpt-5.4-mini')
+    await f.start('按刚才的方案', state)
+    f.choose('deepseek', 'deepseek-flash')
+    await f.start('把第二个改一下', state)
+    assert.equal(f.bodies.length, 4)
+    for (const body of f.bodies.slice(2)) {
+      const v = JSON.stringify(body.input)
+      assert.match(v, /GOAL_771/)
+      assert.match(v, /PLAN_7122/)
+      assert.doesNotMatch(
+        v,
+        /LOCAL_ARTIFACT|LOCAL_RESULT|arrange|function_call_output|reasoning_content/,
+      )
+    }
+    assert.match(JSON.stringify(f.bodies.at(-1).input), /STEP_932/)
+  },
+)
+
+test('96% 的模型回复在本轮结束时压缩，下一轮不会重复触发', { timeout: 20000 }, async (t) => {
+  const f = await fixture(t)
+  f.replies.push(
+    {
+      ...say('第一轮公开答复'),
+      testUsage: { input_tokens: 245730, output_tokens: 30, total_tokens: 245760 },
+    },
+    say('AFTER_COMPACT_66'),
+    say('第二轮公开答复'),
+  )
+  assert.equal(await f.start('制定下一步计划'), '第一轮公开答复')
+  const usage = f.events.filter((e) => e.kind === 'context')
+  assert.equal(f.bodies.length, 2)
+  assert.equal(usage.filter((e) => e.phase === 'compacting').length, 1)
+  assert.ok(usage.some((e) => e.phase === 'pending' && e.used === 245760))
+  assert.ok(usage.some((e) => e.phase === 'compacted'))
+  assert.equal(await f.start('继续'), '第二轮公开答复')
+  assert.equal(f.bodies.length, 3)
+  assert.match(JSON.stringify(f.bodies.at(-1).input), /AFTER_COMPACT_66/)
+})
+
+test(
+  '窗口在 90% 由包内 Core 安排一次压缩，先完成工具调用，压缩后任务仍在',
+  { timeout: 20000 },
+  async (t) => {
+    const f = await fixture(t)
+    f.replies.push(
+      {
+        ...call('plugin_call', { plugin: 'shapes', operation: 'inspect' }),
+        testUsage: { input_tokens: 230366, output_tokens: 34, total_tokens: 230400 },
+      },
+      say('COMPACT_TASK_726'),
+      say('工具流程结束'),
+      say('继续操作'),
+    )
+    const begin = f.start('只调整远景')
+    const action = await nextCall(f)
+    f.session.report({ id: action.id, result: { ok: true, code: 'ok', version: 1 } })
+    await begin
+    const status = f.events.filter((e) => e.kind === 'context')
+    t.diagnostic(
+      JSON.stringify({ status, events: f.events.map((e) => e.kind), count: f.bodies.length }),
+    )
+    assert.ok(status.some((e) => e.capacity === 256000 && e.used === 230400))
+    assert.equal(status.filter((e) => e.phase === 'compacting').length, 1)
+    assert.ok(status.some((e) => e.phase === 'compacted'))
+    await f.start('下一步')
+    const input = JSON.stringify(f.bodies.at(-1).input)
+    assert.match(input, /COMPACT_TASK_726/)
+    assert.match(input, /只调整远景/)
+    assert.equal(f.bodies.length, 4)
+  },
+)
 
 test(
   '真实 Core 强制压缩保留原生摘要，撤权重建后实际请求中仅有获准条件、有效依据与未决项',
@@ -230,6 +380,60 @@ test(
 )
 
 const pause = () => new Promise((resolve) => setTimeout(resolve, 8))
+test(
+  '连续 20 轮查询和编辑沿用同一 Core，冷启动还记得最初的要求和方案',
+  { timeout: 60000 },
+  async (t) => {
+    const f = await fixture(t)
+    const plugin = { id: 'sketch', name: '画板', version: 0, document: crypto.randomUUID() }
+    const original = '保持主图不变，只调整远景'
+    const plan = '先淡化远景，再微调第二个对象'
+    const state = { plugins: [plugin] }
+    let first
+    for (let i = 0; i < 20; i++) {
+      const operation = i % 2 ? 'align' : 'inspect'
+      f.replies.push(
+        call('plugin_call', { plugin: plugin.id, operation }),
+        say(i ? '完成第' + i + '步' : plan),
+      )
+      const n = f.events.length
+      const result = f.start(
+        i ? ['继续', '按刚才那个方案', '把第二个改一下'][i % 3] : original,
+        state,
+      )
+      let event
+      for (let j = 0; j < 600 && !event; j++) {
+        event = f.events.slice(n).find((e) => e.kind === 'call')
+        if (!event) await pause()
+      }
+      assert.ok(event)
+      first ??= f.session.thread
+      if (i % 2) plugin.version++
+      f.session.report({
+        id: event.id,
+        result: {
+          ok: true,
+          code: 'ok',
+          operation,
+          version: plugin.version,
+          board: structuredClone(state),
+          ...(i % 2 ? {} : { mode: 'read', data: { section: 'summary', total: 2 } }),
+        },
+      })
+      await result
+      assert.ok(f.session.thread === first, '插件操作不应杀死运行实例，第 ' + (i + 1) + ' 轮')
+      const sent = JSON.stringify(f.bodies.at(-1).input)
+      assert.ok(sent.includes(original))
+      if (i) assert.ok(sent.includes(plan))
+    }
+    f.session.resetThread()
+    f.replies.push(say('接着做'))
+    await f.start('按原计划继续', state)
+    const sent = JSON.stringify(f.bodies.at(-1).input)
+    assert.ok(sent.includes(original) && sent.includes(plan))
+    assert.ok(!sent.includes('function_call_output'))
+  },
+)
 async function nextCall(f) {
   for (let i = 0; i < 750; i++) {
     const found = f.events.find((e) => e.kind === 'call')
@@ -379,17 +583,18 @@ test('临时授权到期停止等待中的工具，后续轮不再沿用旧字�
     projectId: '',
     conversationId: source,
   }
-  const row = library(
+  const added = library(
     { ...data, op: 'add', kind: 'field', text: 'TTL_ONLY_625 = 37.5 %', epoch: 0 },
     identity,
-  ).entries[0]
+  )
+  const row = added.entries[0]
   library(
     {
       ...data,
       op: 'grant',
       id: row.id,
       expected: row.status,
-      epoch: 1,
+      epoch: added.session.epoch,
       target: { chat: f.chat.id },
       mode: 'read',
       expires: Date.now() + 3000,

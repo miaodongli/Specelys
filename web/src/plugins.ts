@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-export type PluginAction =
-  'install' | 'update' | 'enable' | 'disable' | 'uninstall' | 'include' | 'exclude' | 'all'
+export type PluginAction = 'install' | 'update' | 'enable' | 'disable' | 'uninstall' | 'all'
 export type Plugin = {
   id: string
   name: string

@@ -12,12 +12,19 @@ import { validManagement } from './tools.mjs'
 import { review } from './review.mjs'
 import { permissionStore } from '../library.mjs'
 import { checkText } from '../contract.mjs'
-import { digest } from '../research/records.mjs'
+import { digest, uuid } from '../research/records.mjs'
 import { browserParts, openInput, fileVersion, failure } from '../artifacts.mjs'
 import { files } from '../platform/index.mjs'
 import { reviewerEndpoint } from '../codex/index.mjs'
 
-const enabled = (p, id) => p.enabled && (!p.projects || p.projects.includes(id))
+const enabled = (p, id) => p.enabled && (!p.projects || (!!id && p.projects.includes(id)))
+export function workbenchScope(project, scope) {
+  if (project && uuid(project) && (!scope || (scope.kind === 'project' && scope.id === project)))
+    return { kind: 'project', id: project }
+  if (!project && scope?.kind === 'standalone' && uuid(scope.id))
+    return { kind: 'standalone', id: scope.id }
+  if (project || scope) throw fault('forbidden')
+}
 const clean = (text, fallback = '') => {
   try {
     return safeName(text) ? checkText(text).slice(0, 320) : fallback
@@ -211,7 +218,7 @@ export class Dispatch {
       conflict: installed?.installedVersion === p.version && installed.digest !== p.digest,
       effect: installed
         ? '更新将影响共用此安装的项目，须核对版本和新增能力'
-        : '安装后仅在当前项目启用',
+        : '安装后所有工作台均可使用，不授予文件访问权',
     }
   }
   async mutate({ plugin, action = 'install', candidate }) {
@@ -227,18 +234,11 @@ export class Dispatch {
     if (action !== 'install' && !found) throw fault('plugin_missing')
     if (action === 'enable' && enabled(found, this.context.projectId))
       return { ok: true, plugin, enabled: true }
-    if (action === 'exclude' && !found.projects?.includes(this.context.projectId))
+    if (action === 'enable' && found.projects && !found.projects.includes(this.context.projectId))
       throw fault('forbidden')
-    const affectsAll =
-      updating ||
-      ['disable', 'uninstall'].includes(action) ||
-      (action === 'enable' &&
-        (!found?.projects ||
-          (!found.enabled && found.projects.some((p) => p !== this.context.projectId))))
     const label = {
       install: '安装并启用插件',
       enable: '启用插件',
-      exclude: '移出当前项目',
       update: '更新本机插件',
       disable: '停用本机插件',
       uninstall: '卸载本机插件',
@@ -251,8 +251,11 @@ export class Dispatch {
       displayName: clean((checked ?? found).name, plugin),
       version: checked?.version ?? found?.installedVersion,
       origin: resource ? 'local' : packageChange ? 'catalog' : 'installed',
-      effect: affectsAll ? '影响使用此插件的所有项目' : '仅在当前项目使用',
-      scope: affectsAll ? 'all' : 'project',
+      effect:
+        action === 'install'
+          ? '在 SPS 全局启用，不授予文件访问权'
+          : '影响使用此插件的所有工作台，保留原有范围限制',
+      scope: 'all',
       target: resource
         ? [resource.target.root, resource.name].join('/')
         : clean((checked ?? found).name, plugin),
@@ -274,7 +277,7 @@ export class Dispatch {
       const result = packageChange
         ? await this.packageAction(candidate, action, fields)
         : await this.host({
-            action: action === 'enable' && found.projects ? 'include' : action,
+            action,
             ...fields,
           })
       this.observed.delete(plugin)
@@ -294,9 +297,13 @@ export class Dispatch {
   }
   async manage(tool, args) {
     if (!validManagement(tool, args)) throw fault('invalid')
-    this.active.exposed = true
+    if (tool !== 'plugin_search' || args.source) this.active.exposed = true
     this.auth.check()
-    if (tool === 'plugin_search') return this.search(args)
+    if (tool === 'plugin_search') {
+      const result = await this.search(args)
+      if (result.authorizedSources) this.active.exposed = true
+      return result
+    }
     if (tool === 'plugin_inspect') return this.inspect(args.candidate)
     if (tool === 'resource_access' && args.mode === 'authorized') {
       const sources = []
@@ -348,7 +355,7 @@ export class Dispatch {
     const label = {
       edit: '修改工作台工程',
       input: '交给本机插件处理',
-      output: '写入项目文件',
+      output: this.context.projectId ? '写入项目文件' : '写入所选本机位置',
       compute: '在本机执行插件操作',
       read: '查看工程状态',
     }[kind]
@@ -369,7 +376,7 @@ export class Dispatch {
       permissions: op.permissions,
       generation: op.generation,
       document: doc?.document,
-      resource: digest([op.mode, operation, args.files, expected, output]),
+      resource: digest([this.context.scope, op.mode, operation, args.files, expected, output]),
       count: args.files?.length,
       effect: input
         ? '仅交给本机插件，模型不接收文件原件'
@@ -391,7 +398,9 @@ export class Dispatch {
       throw fault('stale')
     return {
       generation: op.generation,
-      document: doc?.document,
+      scope: this.context.scope,
+      opening: !doc?.document,
+      document: doc?.document || randomUUID(),
       version: doc?.version,
       mode: op.mode,
       epoch: this.context.research?.epoch,

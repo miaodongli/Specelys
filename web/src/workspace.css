@@ -251,7 +251,7 @@
     width: 38px;
   }
 }
-@media (max-width: 380px) {
+@media (max-width: 450px) {
   .shell:not(.work) .rail .brand span {
     display: none;
   }

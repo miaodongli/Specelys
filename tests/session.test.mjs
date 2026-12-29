@@ -87,6 +87,37 @@ class FakeRuntime extends EventEmitter {
 const state = { plugins: [{ id: 'shapes', name: 'Shapes', current: '已打开，未保存 · 版本 2' }] }
 const query = { provider: 'deepseek', key: 'fixture-only', text: '调整选中项', state }
 const result = { ok: true, code: 'ok', state }
+test('用量取当前占用含缓存，忽略旧轮次，等待压缩失败后清理并可重试', async () => {
+  const { session, runtime, events } = fixture()
+  await session.turn(query)
+  const report = (turnId, totalTokens) =>
+    runtime.notify('thread/tokenUsage/updated', {
+      turnId,
+      tokenUsage: {
+        modelContextWindow: 100000,
+        last: {
+          inputTokens: totalTokens - 30,
+          cachedInputTokens: 80000,
+          outputTokens: 30,
+          totalTokens,
+        },
+        total: { totalTokens: 2220000 },
+      },
+    })
+  report(runtime.turnId, 95000)
+  report('other', 20000)
+  const last = () => events.findLast((e) => e.kind === 'context')
+  assert.equal(last().phase, 'pending')
+  assert.equal(last().used, 95000)
+  runtime.notify('item/started', { item: { type: 'contextCompaction' } })
+  runtime.notify('turn/completed', { turn: { id: runtime.turnId, status: 'failed' } })
+  assert.equal(last().phase, 'failed')
+  assert.ok(runtime.stopped)
+  await session.turn(query)
+  runtime.complete()
+  assert.equal(last().phase, 'ready')
+  assert.ok(last().estimated)
+})
 function fixture(logged = () => assert.fail('API 模式不应检查 ChatGPT 登录')) {
   const runtime = new FakeRuntime()
   const events = []
@@ -308,7 +339,7 @@ test('文本或流式消息中的 actions 只作答复显示，不能触发本�
   })
   runtime.notify('item/agentMessage/delta', { delta: text })
   runtime.complete(text)
-  assert.deepEqual(events.slice(-2), [
+  assert.deepEqual(events.filter((e) => e.kind !== 'context').slice(-2), [
     { kind: 'delta', text },
     { kind: 'answer', text },
   ])

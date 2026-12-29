@@ -274,7 +274,7 @@ impl Installed {
             .is_none_or(|ids| project.is_some_and(|id| ids.iter().any(|p| p == id)))
     }
 }
-fn valid_project(id: &str) -> bool {
+pub(crate) fn valid_project(id: &str) -> bool {
     id.len() == 36
         && id.bytes().enumerate().all(|(i, x)| {
             if matches!(i, 8 | 13 | 18 | 23) {
@@ -493,6 +493,7 @@ impl Mutation {
         if self.generation.as_deref() != Some(&rec.generation) {
             return Err(STALE);
         }
+        let was_enabled = rec.enabled;
         if matches!(self.action, Action::Uninstall) {
             let trash = Scratch::new(&base, scratch::PACKAGE).map_err(|_| IO)?;
             fs::rename(&dir, trash.path().join("contents")).map_err(|_| IO)?;
@@ -501,7 +502,9 @@ impl Mutation {
         if matches!(self.action, Action::Include | Action::Exclude) {
             let project = self.project.filter(|p| valid_project(p)).ok_or(INVALID)?;
             if matches!(self.action, Action::Include) {
-                let ids = rec.projects.get_or_insert_default();
+                // A legacy allow-list can be extended without invalidating
+                // existing editors. Never turn a global install into a list.
+                let ids = rec.projects.as_mut().ok_or(INVALID)?;
                 if !ids.contains(&project) {
                     if ids.len() >= 512 {
                         return Err(INVALID);
@@ -521,21 +524,6 @@ impl Mutation {
             rec.enabled = true;
         } else {
             rec.enabled = matches!(self.action, Action::Enable);
-            if rec.enabled
-                && let Some(project) = self.project
-            {
-                if !valid_project(&project) {
-                    return Err(INVALID);
-                }
-                if let Some(ids) = &mut rec.projects
-                    && !ids.contains(&project)
-                {
-                    if ids.len() >= 512 {
-                        return Err(INVALID);
-                    }
-                    ids.push(project)
-                }
-            }
         }
         if rec.enabled {
             let m = Manifest::load(&dir)?;
@@ -543,7 +531,9 @@ impl Mutation {
                 return Err(MANIFEST);
             }
         }
-        rec.generation = token()?;
+        if was_enabled != rec.enabled {
+            rec.generation = token()?;
+        }
         save_state(&dir, &rec)
     }
 }

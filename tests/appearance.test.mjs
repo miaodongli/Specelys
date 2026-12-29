@@ -39,7 +39,8 @@ function fixture() {
     changes,
     vars,
     dataset,
-    attach: () => window.SPS.attach(api),
+    attach: (extra) => window.SPS.attach({ ...api, ...extra }),
+    receive: (event) => port.onmessage({ data: { instance: 'test', ...event } }),
     connect: (appearance) =>
       window.listen({
         source: parent,
@@ -239,3 +240,32 @@ test(
     assert.deepEqual(old.messages, ['end'])
   },
 )
+
+test('view/1 只有双向支持时才启用，旧工程和其他实例都不能改变当前视野', async () => {
+  const f = fixture()
+  const initial = { zoom: 1, x: 0, y: 0, selection: [] }
+  const other = { zoom: 1.5, x: 12, y: 32, selection: [crypto.randomUUID()] }
+  let view = initial
+  f.attach({
+    view: () => view,
+    restoreView: (value) => {
+      view = value
+    },
+    execute: () => assert.fail('恢复视野不应运行插件操作'),
+  })
+  f.connect(makeAppearance(16, 'dark'))
+  assert.deepEqual(f.messages[0].capabilities, ['appearance/1', 'view/1'])
+  await f.receive({ type: 'document', document: 'first' })
+  await f.receive({ type: 'document', document: 'second' })
+  await f.receive({ type: 'restoreView', document: 'first', view: other })
+  await f.receive({ type: 'restoreView', document: 'second', instance: 'invalid', view: other })
+  assert.equal(view, initial)
+  await f.receive({ type: 'restoreView', document: 'second', view: other })
+  assert.equal(view, other)
+  assert.equal(f.messages.filter((m) => m.type === 'view').length, 3)
+  assert.equal(f.messages.filter((m) => m.type === 'changed' || m.type === 'worker').length, 0)
+  const legacy = fixture()
+  legacy.attach({ view: () => initial })
+  legacy.connect(makeAppearance(14, 'light'))
+  assert.deepEqual(legacy.messages[0].capabilities, ['appearance/1'])
+})

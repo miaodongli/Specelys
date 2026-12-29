@@ -338,11 +338,11 @@
   }
 }
 @container chat (max-width:440px) {
-  .homeTop .quick-menu .quick-popup {
-    right: -48px;
-  }
+  .homeTop .quick-menu .quick-popup,
   .homeTop .quick-menu:has(+ .resume) .quick-popup {
-    right: -78px;
+    position: fixed;
+    top: 101px;
+    right: 10px;
   }
   .homeTop .project-menu {
     max-width: 41%;

@@ -11,8 +11,16 @@ function initial() {
     return 0
   }
 }
-export function PaneDivider({ pane }: { pane: RefObject<HTMLElement | null> }) {
-  const [width, setSize] = useState(initial)
+export function PaneDivider({
+  pane,
+  restored,
+  changed,
+}: {
+  pane: RefObject<HTMLElement | null>
+  restored?: number
+  changed?: (value: number) => void
+}) {
+  const [width, setSize] = useState(() => restored ?? initial())
   useEffect(() => {
     const panel = pane.current!
     function update() {
@@ -25,6 +33,7 @@ export function PaneDivider({ pane }: { pane: RefObject<HTMLElement | null> }) {
   }, [width, pane])
   function save(value: number) {
     setSize(value)
+    if (changed) return changed(value)
     try {
       localStorage.setItem(key, String(value))
     } catch {

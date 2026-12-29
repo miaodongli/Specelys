@@ -13,22 +13,21 @@ await run(
     const packet = (n) => readFileSync(join(local(info.home), 'request-' + n + '.json'), 'utf8')
     const box = page.getByRole('dialog', { name: '研究记录' })
     const add = async () => {
-      await btn('研究记录').click()
+      await btn('本对话研究记录').click()
       await btn('补充记录').click()
       await box.getByLabel('类别').selectOption('field')
       await box.getByLabel('研究陈述').fill(field)
       await btn('保存记录').click()
       await box.getByText(field, { exact: true }).waitFor()
     }
-    await add()
-    await btn('关闭').click()
+
     await submit('核对是否可以发现一项本地记录。', [
       tool('research', { action: 'list' }),
       { text: '已核对可见范围。' },
     ])
     assert.equal(JSON.parse(models.at(-1).receipt).items.length, 0)
     assert.ok(!packet(1).includes('47.136') && !packet(2).includes('47.136'))
-    await btn('研究记录').click()
+    await add()
     await box.getByText(field, { exact: true }).click()
     await btn('授权').click()
     await box.getByLabel(/允许谁使用/).selectOption({ label: 'lab' })

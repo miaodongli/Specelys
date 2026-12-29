@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS research_sessions(
 );
 CREATE INDEX IF NOT EXISTS session_study ON research_sessions(study);
 CREATE TABLE IF NOT EXISTS research_notes(
-  id TEXT PRIMARY KEY, chat TEXT NOT NULL REFERENCES chats(id), audience TEXT NOT NULL,
+  id TEXT PRIMARY KEY, chat TEXT REFERENCES chats(id), audience TEXT NOT NULL,
   study TEXT REFERENCES studies(id), kind TEXT NOT NULL, source TEXT NOT NULL,
   status TEXT NOT NULL, text TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
   previous TEXT, stamp TEXT, created INTEGER NOT NULL, origin TEXT
@@ -109,6 +109,7 @@ export function invalidate(db, chats) {
   const bump = db.prepare('UPDATE research_sessions SET epoch=epoch+1 WHERE chat=?')
   const forget = db.prepare('DELETE FROM contexts WHERE chat=?')
   for (const id of new Set(chats)) {
+    if (!id) continue
     ensure(db, id)
     bump.run(id)
     forget.run(id)
@@ -170,7 +171,7 @@ export function insertNote(
 // Dependency edges only point to existing records. A correction never moves a
 // grant to the new text. Transitive conclusions remain reviewable by the user.
 export function retire(db, note, status, reason = '') {
-  const affected = new Set([note.chat, ...readers(db, note.id)])
+  const affected = new Set([note.chat, ...readers(db, note.id)].filter(Boolean))
   db.prepare('UPDATE research_notes SET status=?,reason=? WHERE id=?').run(status, reason, note.id)
   const children = db
     .prepare(
@@ -187,7 +188,7 @@ export function retire(db, note, status, reason = '') {
   for (const row of children) {
     if (row.id === note.id || !live(row.status)) continue
     update.run(row.id)
-    affected.add(row.chat)
+    if (row.chat) affected.add(row.chat)
     for (const id of readers(db, row.id)) affected.add(id)
     revoke.run(row.id)
   }

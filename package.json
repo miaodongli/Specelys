@@ -1,6 +1,6 @@
 {
   "name": "specelys",
-  "version": "0.18.0-local.1",
+  "version": "0.19.0-local.1",
   "private": true,
   "license": "Apache-2.0",
   "description": "SPS 本机科研工作台 · 项目、对话与独立插件",
@@ -48,8 +48,14 @@
   },
   "devDependencies": {
     "@phosphor-icons/react": "2.1.10",
+    "@tiptap/extension-mathematics": "3.35.3",
+    "@tiptap/extension-table": "3.35.3",
+    "@tiptap/pm": "3.35.3",
+    "@tiptap/react": "3.35.3",
+    "@tiptap/starter-kit": "3.35.3",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
+    "katex": "0.18.10",
     "marked": "18.0.11",
     "react": "19.3.1",
     "react-dom": "19.3.1",
