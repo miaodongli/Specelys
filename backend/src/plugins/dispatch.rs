@@ -185,7 +185,7 @@ pub(crate) async fn host(process: &BridgeProcess, req: Value, project: Option<St
             let code = match error.1 {
                 s if s == BUSY.1 => "busy",
                 s if s == STALE.1 => "stale",
-                s if s == MANIFEST.1 => "incompatible",
+                s if s == MANIFEST.1 || s == GUI_TOO_LARGE.1 => "incompatible",
                 s if s == PACKAGE.1 => "invalid_package",
                 _ if error.0 == StatusCode::NOT_FOUND => "plugin_missing",
                 _ if error.0 == StatusCode::FORBIDDEN => "forbidden",

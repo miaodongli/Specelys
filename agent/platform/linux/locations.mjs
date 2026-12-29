@@ -29,7 +29,7 @@ const privateRoot = () => join(home(), '.specelys')
 // Created only after privateDatabase validates the private directory. SQLite
 // VACUUM INTO accepts an empty file and never replaces an earlier backup.
 export function migrationCopy() {
-  const path = join(privateRoot(), 'library.before-0.19.1-local.1.' + randomUUID() + '.sqlite')
+  const path = join(privateRoot(), 'library.before-0.19.2-local.1.' + randomUUID() + '.sqlite')
   closeSync(openSync(path, 'wx', 0o600))
   return path
 }

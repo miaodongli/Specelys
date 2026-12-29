@@ -5,15 +5,42 @@ export type ContextUsage = {
   estimated: boolean
   phase: 'pending' | 'compacting' | 'compacted' | 'failed' | 'ready' | 'cancelled'
 }
+export type WindowCount = {
+  used: number
+  capacity: number
+  last?: { state: string; completed: number; failed: number; pending: number }
+}
+
+export type WindowMeterCache = {
+  firstRequest?: boolean
+  reading?: { project: string; count?: WindowCount; problem?: string }
+}
+
+const integer = new Intl.NumberFormat('zh-CN')
+const compact = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 })
+function tokens(n: number) {
+  return n < 10000 ? integer.format(n) : compact.format(n / 1000) + 'k'
+}
+
 export function contextView(used: number, capacity: number) {
   const percent = (100 * used) / capacity
-  const danger = percent > 90
+  // Both labels share a rounded value, but the track and thresholds keep full precision.
+  const fine = percent < 1 || (percent > 99 && percent < 100)
+  const shown = fine ? Math.round(percent * 100) / 100 : Math.round(percent)
+  const tiny = used > 0 && percent < 0.01
+  const full = used < capacity && percent > 99.99
   return {
     percent,
     width: Math.min(percent, 100),
     tone: percent <= 30 ? 'green' : percent <= 60 ? 'yellow' : 'red',
-    danger,
-    label: (used > 0 && percent < 1 ? '<1' : Math.floor(percent)) + '%',
+    danger: percent > 90,
+    label: tiny ? '<0.01%' : full ? '>99.99%' : shown + '%',
+    remaining: tiny
+      ? '>99.99%'
+      : full
+        ? '<0.01%'
+        : Math.max(0, Math.round((100 - shown) * 100) / 100) + '%',
+    amount: '已用约 ' + tokens(used) + ' 标记，共 ' + tokens(capacity),
   }
 }
 

@@ -47,6 +47,10 @@ const MANIFEST: ApiError = ApiError(
     StatusCode::UNPROCESSABLE_ENTITY,
     "插件清单缺失、入口不完整或不兼容 SPS 协议 v1。",
 );
+const GUI_TOO_LARGE: ApiError = ApiError(
+    StatusCode::UNPROCESSABLE_ENTITY,
+    "插件界面 index.html 超过 32 MiB，未更改原安装。",
+);
 const UNMANAGED: ApiError = ApiError(
     StatusCode::CONFLICT,
     "目标目录不是 SPS 管理的插件，已保留原目录。",
@@ -57,6 +61,7 @@ const STALE: ApiError = ApiError(
 );
 const MARKER: &str = ".sps-installed.json";
 pub const MAX_ARCHIVE: usize = 512 * 1024 * 1024;
+const MAX_GUI_BYTES: u64 = 32 << 20;
 pub(super) type Result<T> = std::result::Result<T, ApiError>;
 
 pub fn valid_id(id: &str) -> bool {
@@ -214,14 +219,18 @@ impl Manifest {
     fn load(path: &Path) -> Result<Self> {
         let raw = read_file(&path.join("sps.json"), 512 << 10).ok_or(MANIFEST)?;
         let m: Self = serde_json::from_slice(&raw).map_err(|_| MANIFEST)?;
-        if !m.valid()
-            || !files::executable(&path.join("run"))
-            || !path
-                .join("index.html")
-                .symlink_metadata()
-                .is_ok_and(|f| f.is_file() && f.len() > 0 && f.len() <= 16 << 20)
-        {
+        if !m.valid() || !files::executable(&path.join("run")) {
             return Err(MANIFEST);
+        }
+        let page = path
+            .join("index.html")
+            .symlink_metadata()
+            .map_err(|_| MANIFEST)?;
+        if !page.is_file() || page.len() == 0 {
+            return Err(MANIFEST);
+        }
+        if page.len() > MAX_GUI_BYTES {
+            return Err(GUI_TOO_LARGE);
         }
         Ok(m)
     }
@@ -396,7 +405,7 @@ pub async fn gui(
 ) -> Result<Html<String>> {
     let _guard = lease(&id, false)?;
     let (dir, _) = active(&id, &generation, scope.project.as_deref())?;
-    let bytes = read_file(&dir.join("index.html"), 16 << 20).ok_or(MANIFEST)?;
+    let bytes = read_file(&dir.join("index.html"), MAX_GUI_BYTES).ok_or(MANIFEST)?;
     if let Some(expected) = installed(&dir, &id).ok_or(STALE)?.gui_hash
         && digest(&bytes) != expected
     {
@@ -552,7 +561,7 @@ fn stage(bytes: &[u8], pkg: Option<&Package>) -> Result<Stage> {
     files::private_dir(&child).map_err(|_| IO)?;
     extract(bytes, &child)?;
     let m = Manifest::load(&child)?;
-    let gui = read_file(&child.join("index.html"), 16 << 20).ok_or(MANIFEST)?;
+    let gui = read_file(&child.join("index.html"), MAX_GUI_BYTES).ok_or(MANIFEST)?;
     if gui.iter().all(u8::is_ascii_whitespace) {
         return Err(MANIFEST);
     }
@@ -653,7 +662,7 @@ fn extract(bytes: &[u8], dir: &Path) -> Result<()> {
         {
             return Err(PACKAGE);
         }
-        let path = dir.join(name);
+        let path = dir.join(&name);
         let kind = file.header().entry_type();
         if kind.is_dir() {
             fs::create_dir_all(&path).map_err(|_| IO)?;
@@ -663,6 +672,10 @@ fn extract(bytes: &[u8], dir: &Path) -> Result<()> {
             return Err(PACKAGE);
         }
         let size = file.size();
+        // Reject oversized pages before expanding them into the staging directory.
+        if name == Path::new("index.html") && size > MAX_GUI_BYTES {
+            return Err(GUI_TOO_LARGE);
+        }
         remaining = remaining.checked_sub(size).ok_or(PACKAGE)?;
         fs::create_dir_all(path.parent().ok_or(PACKAGE)?).map_err(|_| IO)?;
         // Executability is encoded by the portable tar manifest.

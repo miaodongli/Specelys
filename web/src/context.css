@@ -1,60 +1,64 @@
 .window-meter {
   --meter: #15945c;
+  position: relative;
+  width: fit-content;
+  max-width: calc(100% - 10px);
+  margin: 5px 5px 0;
   color: var(--soft);
   font-size: var(--meta-size);
   font-variant-numeric: tabular-nums;
-  min-width: 0;
-  margin: 6px 5px 0;
 }
-:is(.window-meter, .model-meter)[data-tone='yellow'] {
+.window-meter[data-tone='yellow'] {
   --meter: #dca212;
 }
-:is(.window-meter, .model-meter)[data-tone='red'] {
+.window-meter[data-tone='red'] {
   --meter: #dd4141;
 }
 [data-theme='dark'] .window-meter {
   --meter: #57cb91;
 }
-[data-theme='dark'] :is(.window-meter, .model-meter)[data-tone='yellow'] {
+[data-theme='dark'] .window-meter[data-tone='yellow'] {
   --meter: #f2c84b;
 }
-[data-theme='dark'] :is(.window-meter, .model-meter)[data-tone='red'] {
+[data-theme='dark'] .window-meter[data-tone='red'] {
   --meter: #ff7979;
 }
-.window-meter summary {
+.window-gauge {
+  width: 18em;
+  max-width: 100%;
+  min-height: 24px;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  cursor: pointer;
-  min-height: 22px;
+  gap: 9px;
+  cursor: help;
+  white-space: nowrap;
   border-radius: 5px;
 }
-.window-meter summary::-webkit-details-marker {
-  display: none;
-}
-.window-meter summary:hover {
+.window-gauge:is(:hover, :focus-visible) {
   color: var(--ink);
 }
+.window-gauge:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .window-track {
-  display: inline-flex;
-  align-items: center;
+  display: flex;
   height: 5px;
-  flex: 1 0 46px;
-  max-width: 150px;
+  flex: 1;
   background: var(--strong-line);
   border-radius: 6px;
 }
 .window-track i {
-  display: block;
   position: relative;
   background: var(--meter);
-  border-radius: 6px;
+  border-radius: inherit;
   height: 100%;
   transition: width 0.24s ease-out;
 }
-:is(.window-meter, .model-meter)[data-risk] > .window-track i::after,
-.window-meter[data-risk] > summary .window-track i::after {
+.window-meter[data-tone] .window-gauge:not([aria-valuenow='0']) .window-track i {
+  min-width: 2px;
+}
+.window-meter[data-risk] .window-track i::after {
   content: '';
   position: absolute;
   right: 0;
@@ -65,47 +69,50 @@
   background: var(--meter);
   animation: window-pulse 1.6s ease-in-out infinite;
 }
-.window-meter strong {
-  color: var(--danger);
-  font-weight: 500;
+.window-tip {
+  position: absolute;
+  z-index: 10;
+  bottom: calc(100% + 5px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(100%, 100vw - 28px);
+  padding: 10px 15px 11px;
+  color: #fff;
+  background: #30374f;
+  border-radius: 14px;
+  box-shadow: 0 3px 14px #111a3026;
+  text-align: center;
+  font-size: var(--sub-size);
+  line-height: 1.55;
+  pointer-events: auto;
+}
+.window-tip::after {
+  content: '';
+  position: absolute;
+  inset: 100% 0 -6px;
+}
+.window-tip > * {
+  display: block;
+}
+.window-tip > :first-child {
+  color: #d6daeb;
+  font-size: var(--meta-size);
+}
+.window-tip strong {
+  margin: 1px 0;
+  font-weight: 600;
+}
+[data-theme='dark'] .window-tip {
+  background: #41465e;
+  box-shadow:
+    0 0 0 1px #ffffff17,
+    0 4px 16px #0003;
 }
 .window-status {
-  color: var(--subtle);
-}
-.window-details {
-  display: grid;
-  gap: 6px;
-  color: var(--subtle);
-  margin: 6px 0;
-  border-top: 1px solid var(--strong-line);
-  padding: 9px 2px;
-  max-height: min(33vh, 300px);
-  overflow: auto;
-  overscroll-behavior: contain;
-  line-height: 1.5;
-}
-.window-details > div {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 9px;
-  justify-content: space-between;
-  overflow-wrap: anywhere;
-}
-.window-details b {
-  color: var(--ink);
-  font-weight: 550;
-}
-.model-meter {
-  --meter: #15945c;
-}
-[data-theme='dark'] .model-meter {
-  --meter: #57cb91;
-}
-.model-meter strong {
-  color: var(--danger);
-}
-.window-status {
+  margin: 4px 5px;
+  color: var(--warning);
+  font-size: var(--meta-size);
   overflow-wrap: anywhere;
 }
 @keyframes window-pulse {
@@ -121,8 +128,7 @@
   .window-track i {
     transition: none;
   }
-  .window-meter .model-meter[data-risk] > .window-track i::after,
-  .window-meter[data-risk] > summary .window-track i::after {
+  .window-meter[data-risk] .window-track i::after {
     animation: none;
   }
 }

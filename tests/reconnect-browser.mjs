@@ -15,8 +15,18 @@ await run(
     await connect('OpenAI API')
     const waitReady = () => page.getByRole('button', { name: '发送', exact: true }).waitFor()
     const details = page.locator('.window-meter')
-    const model = details.locator('.model-meter')
-    const value = () => details.locator('summary [role=progressbar]').getAttribute('aria-valuenow')
+    const value = () => details.getByRole('progressbar').getAttribute('aria-valuenow')
+    const after = async (previous = 0) => {
+      await page.waitForFunction(
+        (n) =>
+          Number(
+            document.querySelector('[aria-label="窗口有效上下文"]')?.getAttribute('aria-valuenow'),
+          ) > n,
+        Number(previous),
+      )
+      assert.equal(await details.getByRole('progressbar').count(), 1)
+      assert.doesNotMatch(await details.textContent(), /模型|35,840|12,159/)
+    }
     const request = () =>
       JSON.parse(
         readFileSync(join(local(info.home), 'request-' + models.at(-1).n + '.json'), 'utf8'),
@@ -25,9 +35,7 @@ await run(
       tool('research', { action: 'list' }),
       { text: '先调整中景 PLAN_CEDAR_191，之后处理右侧。', usage: usage(35840) },
     ])
-    await details.locator('summary').click()
-    await model.getByText(/35,840/).waitFor()
-    await details.getByText(/已核验的 1 轮/).waitFor()
+    await after()
     const logical = await value()
     assert(Number(logical) > 0 && Number(logical) < 1)
     const hash = new URL(page.url()).hash
@@ -35,25 +43,22 @@ await run(
     await page.reload()
     await page.getByText(/PLAN_CEDAR/).waitFor()
     await waitReady()
-    await details.locator('summary').click()
-    await model.getByText(/35,840/).waitFor()
-    await details.getByText(/已核验的 1 轮/).waitFor()
+    await after()
     assert.equal(await value(), logical)
-    await details.locator('summary').click()
     await submit('继续刚才的方案。', [{ text: '已收到接续请求。', usage: usage(12159) }])
     const input = JSON.stringify(request().input)
     assert.equal(input.split('PLAN_CEDAR_191').length - 1, 1)
     assert.doesNotMatch(input, /function_call_output/)
-    await details.locator('summary').click()
-    await model.getByText(/12,159/).waitFor()
-    await details.getByText(/已核验的 2 轮/).waitFor()
-    assert(Number(await value()) > Number(logical))
+    await after(logical)
+    const second = await value()
+    assert(Number(second) > Number(logical))
     await shot('02-rebuilt')
-    await details.locator('summary').click()
     await restart(hash)
     await page.getByText('已收到接续请求。').waitFor()
     await submit('重启后核对上一轮。', [{ text: '记录已核对。', usage: usage(12891) }])
     assert.match(JSON.stringify(request().input), /PLAN_CEDAR_191/)
+    await after(second)
+    const cached = await value()
     const count = models.length
     page.on('dialog', async (d) => {
       assert.equal(d.type(), 'beforeunload')
@@ -70,6 +75,8 @@ await run(
     })
     await page.reload()
     assert.equal((await joined).status(), 200)
+    await after()
+    assert.equal(await value(), cached, '重新接回文字流时仍可冷读已提交历史')
     send({ release: true })
     await page
       .getByText(/RESUME_191/)

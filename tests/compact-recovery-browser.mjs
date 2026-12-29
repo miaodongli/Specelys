@@ -87,11 +87,13 @@ await run(async ({ page, btn, info, connect, submit, send, wait, models, shot, r
     read(),
     /COMPACT_RUNTIME_ONLY|NEVER_USE_CANCELED|PROVIDER_BODY_MUST_STAY_LOCAL|UNCOMMITTED_191/,
   )
-  await page.locator('.window-meter summary').click()
-  await page
-    .getByText(/模型压缩/)
-    .first()
+  const meter = page.locator('.window-meter')
+  await meter.getByRole('progressbar').hover()
+  await meter
+    .getByRole('tooltip')
+    .getByText(/已用约/)
     .waitFor()
+  assert.doesNotMatch(await meter.textContent(), /模型|压缩|用量报告/)
   await shot('03-retry-cold')
   console.log(
     'native compression cancel/failed request/retry, no uncommitted or runtime summary on cold reconstruction',

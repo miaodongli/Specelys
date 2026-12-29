@@ -60,7 +60,7 @@ import {
   type Summary,
 } from './library'
 import { Turn, nextThinking } from './turn'
-import { ContextMeter } from './ContextMeter'
+import { ContextMeter, useWindowCount } from './ContextMeter'
 import { phaseMessage } from './context'
 import { ask, steer, type Call, type Control, type Receipt } from './session'
 import './shell.css'
@@ -182,6 +182,7 @@ function App() {
       const turn = tasks.current.get(id)
       if (!turn) continue
       if (turn.queued.length) turn.draft = [turn.draft, ...turn.queued].filter(Boolean).join('\n')
+      turn.windowMeter = {}
       turn.cancel()
       turn.disconnect()
     }
@@ -240,6 +241,7 @@ function App() {
     layout.expanded = chat
   }
   const state = (): Control => desk.context(latestPlugins.current, activeProject)
+  const windowCount = useWindowCount(thread, task, researchVersion, state())
   desk.rerender = () => redraw((n) => n + 1)
   const [deskIssue, notifyDesk] = useState('')
   desk.alert = notifyDesk
@@ -791,6 +793,9 @@ function App() {
     task.session ??= crypto.randomUUID()
     const attempt = reconnect?.attempt ?? crypto.randomUUID()
     task.usage = undefined
+    task.windowMeter.firstRequest =
+      !continuation &&
+      (!messages.length || (!!reconnect && messages[0]?.attempt === reconnect.attempt))
     const ctrl = (task.request = new AbortController())
     task.error = ''
     task.completed = false
@@ -1161,14 +1166,7 @@ function App() {
           )}
         </div>
       </div>
-      <ContextMeter
-        key={conversationId}
-        value={task.usage}
-        chat={thread}
-        revision={researchVersion}
-        state={state()}
-        busy={!!busy}
-      />
+      <ContextMeter key={conversationId} reading={windowCount} busy={!!busy} />
     </>
   )
   const prompts = useMemo(() => promptIndices(messages), [messages])
@@ -1728,6 +1726,7 @@ function App() {
                     activeTurn.draft = [activeTurn.draft, ...activeTurn.queued]
                       .filter(Boolean)
                       .join('\n')
+                  activeTurn.windowMeter = {}
                   activeTurn.cancel()
                   activeTurn.disconnect()
                 }
@@ -1759,7 +1758,10 @@ function App() {
               preferred={settings?.provider}
               storage={notebook.storage}
               close={() => setPanel(null)}
-              changed={notebook.changed}
+              changed={(...args) => {
+                for (const t of tasks.current.values()) t.windowMeter = {}
+                notebook.changed(...args)
+              }}
             />
           </Suspense>
         )}

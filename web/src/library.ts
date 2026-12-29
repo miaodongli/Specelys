@@ -142,6 +142,22 @@ export async function readChat(id: string) {
   await writing
   return request<Conversation>({ action: 'readChat', id })
 }
+// A model switch saves the selected receiver asynchronously. Read after that
+// write without holding up new messages or submitting a model request.
+export async function readWindowCount(
+  { id, provider, model }: Choice & { id: string },
+  plugins: { id: string; document?: string; version?: number }[],
+  signal: AbortSignal,
+) {
+  await writing
+  signal.throwIfAborted()
+  return request<Partial<import('./context').WindowCount>>(
+    { action: 'windowStatus', id, provider, model, state: { plugins } },
+    false,
+    false,
+    signal,
+  )
+}
 export function saveChat(chat: Conversation) {
   return queue(() => request<Summary>({ action: 'saveChat', chat }, false, true))
 }

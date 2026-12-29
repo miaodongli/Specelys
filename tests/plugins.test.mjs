@@ -339,14 +339,16 @@ test('不执行不兼容的计算入口，安装后计算程序被替换时拒�
   assert.equal((await run()).status, 409)
 })
 
-test('v1 页面 16 MiB 边界与独立 PNG 图标限额互不挤占，不在宿主加载其他格式', async (t) => {
-  const { home, plugin, id, url, headers, state, offline } = await sandbox(t, { absent: true })
+test('v1 页面 32 MiB 边界与独立 PNG 图标限额互不挤占，不在宿主加载其他格式', async (t) => {
+  const { home, plugin, id, url, headers, state, offline, manage } = await sandbox(t, {
+    absent: true,
+  })
   const pixel = Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
     'base64',
   )
-  const build = (size) =>
-    makePackage(home, '1.0.0', {
+  const build = (size, version = '1.0.0') =>
+    makePackage(home, version, {
       extra(dir) {
         const title = '<title>Demo</title>'
         writeFileSync(join(dir, 'index.html'), title.padEnd(size, ' '))
@@ -354,11 +356,33 @@ test('v1 页面 16 MiB 边界与独立 PNG 图标限额互不挤占，不在宿�
         return ['icon.png']
       },
     })
-  const limit = 16 * 1024 * 1024
-  assert.equal((await offline(build(limit + 1).bytes)).status, 422)
+  const limit = 32 * 1024 * 1024
+  const tooLarge = await offline(build(limit + 1).bytes)
+  assert.equal(tooLarge.status, 422)
   assert.equal((await state()).installed, false)
+  const preview = (size) =>
+    fetch(url + '/api/plugins/preview', {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/gzip' },
+      body: build(size).bytes,
+    })
+  assert.equal((await preview(limit - 1)).status, 200)
+  assert.match((await tooLarge.json()).error, /32 MiB/)
   assert.equal((await offline(build(limit).bytes)).status, 200)
   const current = await state()
+  assert(current.enabled)
+  build(limit + 1, '1.1.0').publish()
+  const rejected = await manage('update')
+  assert.equal(rejected.status, 422)
+  assert.match((await rejected.json()).error, /32 MiB/)
+  assert.equal((await state()).generation, current.generation)
+  assert.equal((await state()).installedVersion, '1.0.0')
+  const gui = url + '/extensions/' + id + '/' + current.generation
+  assert.equal((await fetch(gui, { headers })).status, 403)
+  const loaded = await fetch(gui, { headers: { ...headers, 'Sec-Fetch-Dest': 'iframe' } })
+  assert.equal(loaded.status, 200)
+  assert.match(loaded.headers.get('content-security-policy'), /connect-src 'none'/)
+  assert.equal((await loaded.arrayBuffer()).byteLength, limit)
   assert.equal(current.artwork, true)
   const read = () => fetch(url + '/icons/' + id + '/' + current.generation, { headers })
   const icon = await read()

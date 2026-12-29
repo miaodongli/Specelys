@@ -15,6 +15,8 @@ export class Turn {
   >()
   locks = new Map<string, () => void>()
   running = 0
+  // Last verified window count belongs to this conversation. Never persist it as history.
+  windowMeter: import('./context').WindowMeterCache = {}
   usage?: import('./context').ContextUsage
   get compactCancelled() {
     return this.usage?.phase === 'cancelled'

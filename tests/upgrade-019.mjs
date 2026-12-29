@@ -80,7 +80,7 @@ const snapshot = (path) => {
 test('真实旧安装生成的合成库可升级、复核授权、原样回退，安装范围和连接不变', async (t) => {
   assert(previous && candidate)
   assert.match(base, /^0\.(?:18|19)\.0/)
-  assert.match(execFileSync(candidate, ['--version'], { encoding: 'utf8' }), /^0\.19\.[01]/)
+  assert.match(execFileSync(candidate, ['--version'], { encoding: 'utf8' }), /^0\.19\.[012](?:-|$)/)
   process.env.SPS_CLI = previous
   const s = await sandbox(t, { absent: true })
   const home = s.home,

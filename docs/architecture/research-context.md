@@ -1,4 +1,4 @@
-# SPS 0.19.1 窗口上下文与研究记录
+# SPS 0.19.2 窗口上下文与研究记录
 
 逻辑窗口由 `conversationId` 标识。用户可以换模型、换服务或关闭临时进程。恢复时由 SPS 取出这个窗口允许共享的历史，再按本轮的权限计算研究背景。原件、截图、专业工程和原始点列始终留在本机。
 
@@ -106,7 +106,7 @@ flowchart TB
 
 [研究空间](../../web/src/ResearchSpace.tsx) 和 [本机服务](../../agent/research/space.mjs) 复用已有结构化记录、授权、修订及依据检查。[长文](../../agent/research/pages.mjs) 只保存校验后的编辑器节点和本机引用。`study_pages` 存目录，`page_revisions` 逐版保留正文、作者、时间及来源对话，`page_mentions` 保留记录指向的修订。浏览器间只广播变更通知。冲突时保留草稿，可另存。课题关联与模型读权分别处理。模型只能通过原 Core 的 [research 工具](../../agent/research/author.mjs) 在明确委托下操作，无法确认结论、给自己授权或取得整篇本机稿件。
 
-[迁移程序](../../agent/research/migration.mjs)先将旧库通过 `VACUUM INTO` 复制到权限为 0600 的 `library.before-0.19.1-local.1.<随机编号>.sqlite`。检查备份版本及 `quick_check`，再用写事务核对旧库版本及并发变化，创建窗口、账号与轮次索引。早于 0.19 的版本还需补齐研究空间关系。外键检查通过才提交 `user_version=20`。新空库不创建演示对话。失败回滚，原安装范围、连接、工程与授权保持原值。
+0.19.1 与 0.19.2 同用版本 20 的数据库，两个版本间切换无需迁移。更早的版本升级到 0.19.2 时，[迁移程序](../../agent/research/migration.mjs)先将旧库通过 `VACUUM INTO` 复制到权限为 0600 的 `library.before-0.19.2-local.1.<随机编号>.sqlite`。检查备份版本及 `quick_check`，再用写事务核对旧库版本及并发变化，创建窗口、账号与轮次索引。早于 0.19 的版本还需补齐研究空间关系。外键检查通过才提交 `user_version=20`。新空库不创建演示对话。失败回滚，原安装范围、连接、工程与授权保持原值。
 
 0.19.0 的 `window_turns` 保持原样。公开问答再过文本和账号检查。迁移时用 `window_legacy` 记录哪些旧受限轮次有足够证据。只允许无课题、无非插件笔记且无相关借阅授权的窗口，在归属、代次、消息位置、宿主原话和插件版本回执都能核对时，恢复短要求和宿主成功计数。模型旧答复仍留本机，老版本缺少工程身份时只能标为原工程不可用。后来删除记录或更换画板不能提高这批旧材料的可恢复范围。更早的 `contexts` 仅保留本机，不直接注入。
 
@@ -134,7 +134,7 @@ flowchart TB
 
 ## 原生压缩、缓存和运行时升级
 
-[窗口估算](../../agent/window-budget.mjs)固定使用 256,000 tokens 的产品预算。上方条形展示经过核验的历史和任务，点击后单独展示模型最近一次请求、可用预算、时间、累计报告、缓存、重建和两类整理时间。窗口达到 230,400 后在完成一轮的安全提交点记录整理范围，旧问答本机保留。撤权后重新计算可用片段。[模型容量](../../agent/capacity.mjs)另据型号、连接声明和实际报告收窄。模型的原生压缩由 Core 安排，不覆盖窗口统计。计量方式与测试例子见[窗口恢复](window-recovery.md#窗口条和模型条怎么算)。
+[窗口估算](../../agent/window-budget.mjs)固定使用 256,000 tokens 的产品预算。输入区仅显示当前对话窗口的有效历史与任务占用。悬停或用键盘聚焦可查看已用、剩余比例和估算标记数。窗口达到 230,400 后在完成一轮的安全提交点记录整理范围，旧问答本机保留。撤权后重新计算可用片段。[模型容量](../../agent/capacity.mjs)另据型号、连接声明和实际报告收窄。模型的原生压缩由 Core 安排，不覆盖窗口统计。计量方式与测试例子见[窗口恢复](window-recovery.md#窗口条怎么算)。
 
 - [App Server 文档](https://learn.chatgpt.com/docs/app-server) 说明了 `thread/compact/start` 的异步行为。[固定提交的参数](https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/app-server-protocol/src/protocol/v2/thread.rs#L1300-L1307) 只接受线程 ID。适配器的显式压缩探针等待匹配的轮次、`contextCompaction` 事件与成功结束。常规会话沿用 Core 自动压缩，没有每轮额外触发压缩。
 - [上游本地压缩](https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/core/src/compact.rs#L425-L484) 可利用摘要重建历史。[远程实现](https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/core/src/compact_remote_v2.rs#L634) 有自己的保留规则。`compact_prompt` 可配置，但不能证明每个后端都按这段文字保留字段，也无法通过压缩通知重写所有历史。当前不接管压缩提示。研究条件和撤权以本机库为准，下一轮重新投放合格资料。[真实压缩回归](../../tests/research-core.test.mjs) 用真实程序和模拟上游证明普通续聊确实带回了压缩摘要，撤权后新请求已排除旧摘要和旧答复。
