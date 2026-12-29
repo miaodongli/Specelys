@@ -9,6 +9,7 @@ export const providers = {
   qwen: 'Qwen · 按量 API',
 }
 export type Message = {
+  attempt?: string
   role: 'you' | 'agent' | 'tool' | 'summary' | 'error' | 'boundary'
   text: string
   service?: string

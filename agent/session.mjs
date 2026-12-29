@@ -1,19 +1,27 @@
 import { Dispatch } from './permissions/dispatch.mjs'
-import { taskCall, taskTool, taskInstructions, startTask, taskProgress } from './task.mjs'
+import {
+  taskCall,
+  taskTool,
+  taskInstructions,
+  startTask,
+  taskProgress,
+  taskReceipt,
+} from './task.mjs'
 import {
   managementTools,
   managementInstructions,
   isManagement,
   refusal,
 } from './permissions/tools.mjs'
-import { digest } from './research/records.mjs'
-import { enabled } from './research/records.mjs'
+import { digest, enabled } from './research/records.mjs'
 import { activations, board } from './research/evidence.mjs'
 import { restricted } from './research/view.mjs'
 import { authorActions } from './research/author.mjs'
 import { researchTool, researchInstructions } from './research/tool.mjs'
 import {
   activeContext,
+  beginRun,
+  checkpoint,
   researchCall,
   safePair,
   researchEvidence,
@@ -74,9 +82,15 @@ export class Session {
       this.thread &&
       (context.runtimeScope !== this.context?.runtimeScope ||
         closed ||
+        (this.thread.head &&
+          (this.thread.head.stream !== context.window?.stream ||
+            this.thread.head.revision !== context.window?.revision)) ||
         (context.research &&
           (boardKey !== this.boardKey ||
-            (this.thread.scoped && this.runtimeStudy !== context.research.study) ||
+            (this.thread.sources?.size && this.runtimeStudy !== context.research.study) ||
+            (this.thread.legacy && this.context.window?.board !== context.window?.board) ||
+            (this.thread.sources &&
+              [...this.thread.sources].some((id) => !context.window?.sources.has(id))) ||
             this.context.research?.expiry !== context.research.expiry)))
     ) {
       this.resetThread()
@@ -149,6 +163,9 @@ export class Session {
         text = JSON.stringify({ ...JSON.parse(text), previousRequest: prior, localInputs: inputs })
     }
 
+    const fresh = !this.thread
+    if (!this.thread && context.pairs?.length)
+      this.emit({ kind: 'progress', text: '正在恢复这个窗口的任务背景。' })
     if (!this.thread) {
       const runtime = this.create({
         ...config,
@@ -194,11 +211,16 @@ export class Session {
       task: context.window && startTask(context.window.task, request.text),
       state: request.state,
       exposed: records.some(restricted),
-      recorded:
-        !!context.window?.scopedTask ||
-        !!this.thread.scoped ||
-        context.pairs?.some((p) => p.portable === false) ||
-        records.some((item) => item.kind !== 'plugin'),
+      // Track actual research dependencies. A lookup that returned no text
+      // must not bind this (or all subsequent) answers to an opening board.
+      sources: new Set([
+        ...(context.window?.sources || []),
+        ...(this.thread.sources || []),
+        ...records.filter((item) => item.text && item.kind !== 'plugin').map((item) => item.id),
+      ]),
+      legacy: context.window?.legacy || this.thread.legacy,
+      turnProgress: { completed: 0, failed: 0 },
+      unconfirmed: 0,
       prompts: [...(prior ? [prior] : []), checkText(request.text)],
       transfers: new AbortController(),
     }
@@ -216,8 +238,15 @@ export class Session {
       })
       if (context.references.size) this.active.exposed = true
     }
-    this.expire()
-    await this.thread.start(text, reasoning)
+    try {
+      beginRun(context, request.attempt, fresh, this.active)
+      this.expire()
+      await this.thread.start(text, reasoning)
+    } catch (error) {
+      this.interruptRun(this.active, 'failed')
+      this.close()
+      throw error
+    }
   }
   resetThread() {
     const old = this.thread
@@ -259,6 +288,8 @@ export class Session {
       }
     } else {
       active.prompts.push(update)
+      if (active.task) active.task = startTask(active.task, update)
+      checkpoint(this.context, active)
       active.dispatch?.auth.steer()
     }
     return true
@@ -293,6 +324,10 @@ export class Session {
       if (this.active) this.active.changed = true
       return
     }
+    if (event.kind === 'context' && this.active) {
+      this.active.usage = event
+      if (event.phase === 'compacted') this.active.compactedAt = Date.now()
+    }
     if (event.kind !== 'tool') return this.emit(event)
     const { id, tool, args } = event
     const active = this.active
@@ -300,19 +335,27 @@ export class Session {
     if (!activeContext(this.context))
       return this.finish('error', '研究记录或授权已更新，本轮已停止。')
     if (tool === 'window_task' && active.task) {
-      return this.thread.respond(id, taskCall(active, args))
+      const result = taskCall(active, args)
+      if (result.ok && args.action !== 'get') checkpoint(this.context, active)
+      return this.thread.respond(id, result)
     }
     if (tool === 'research' && this.context.research) {
       active.noteCalls++
       const output = researchCall(this.context, active, args)
       if (output.ok) {
-        if (['list', 'get', 'review', 'suggest', 'write'].includes(args.action))
-          active.recorded = true
+        for (const item of output.items || []) {
+          if (item.text && item.kind !== 'plugin') active.sources.add(item.id)
+        }
+        for (const item of output.records || []) {
+          active.sources.add(item.id)
+          active.wroteNote = true
+        }
         if (active.retire?.length) {
           this.emit({ kind: 'retire', chats: active.retire })
           active.retire = null
         }
       }
+      if (active.exposed || active.revised || active.sources.size) checkpoint(this.context, active)
       if (authorActions.includes(args?.action)) {
         const what = {
           createStudy: '创建课题',
@@ -394,6 +437,15 @@ export class Session {
     this.forward(id, tool, args)
   }
   forward(id, tool, args, binding) {
+    if (tool === 'plugin_call' && this.active) {
+      this.active.unconfirmed++
+      try {
+        checkpoint(this.context, this.active)
+      } catch {
+        this.active.unconfirmed--
+        return this.finish('error', '操作未能登记，已停止，请核对现场。')
+      }
+    }
     const reportId = randomUUID()
     this.pending.set(reportId, { rpcId: id, tool, args, binding })
     this.emit({ kind: 'call', id: reportId, tool, args, ...(binding ? { binding } : {}) })
@@ -428,6 +480,14 @@ export class Session {
     }
     if (signal.aborted) return
     active.dispatch?.auth.check()
+    if (this.active !== active || signal.aborted) return
+    active.unconfirmed++
+    try {
+      checkpoint(this.context, active)
+    } catch {
+      active.unconfirmed--
+      return this.finish('error', '操作未能登记，已停止，请核对现场。')
+    }
     this.pending.set(id, { rpcId, tool: 'plugin_call', args, binding })
     await this.emit({
       kind: 'call',
@@ -489,12 +549,19 @@ export class Session {
       )
         active.exposed = true
       active.usedPlugin = true
+      if (active.exposed) {
+        try {
+          checkpoint(this.context, active)
+        } catch {
+          return this.finish('error', '任务状态已改变，请核对工作台。')
+        }
+      }
       if (active.dispatch && release && call.binding) {
         const { auth } = active.dispatch
         const { plugin, operation } = call.args
         const board = active.state?.plugins?.find((p) => p.id === plugin)
         if (!board?.document || board.version !== output.version)
-          return this.thread.respond(call.rpcId, { ok: false, code: 'stale' })
+          return this.reply(call, { ok: false, code: 'stale' })
         const spec = {
           kind: 'derived',
           label: '向当前模型提供派生字段',
@@ -523,11 +590,11 @@ export class Session {
               current?.document !== spec.document ||
               current.version !== output.version
             )
-              return this.thread.respond(call.rpcId, { ok: false, code: 'stale' })
+              return this.reply(call, { ok: false, code: 'stale' })
             if (this.active === active) this.reply(call, output)
           })
           .catch((e) => {
-            if (this.active === active) this.thread.respond(call.rpcId, refusal(e))
+            if (this.active === active) this.reply(call, refusal(e))
           })
         return
       }
@@ -535,8 +602,16 @@ export class Session {
     this.reply(call, output)
   }
   reply(call, output) {
+    if (call.tool === 'plugin_call' && this.active) {
+      this.active.unconfirmed = Math.max(0, this.active.unconfirmed - 1)
+      taskProgress(this.active, call.args.plugin, output, call.binding?.mode)
+      try {
+        checkpoint(this.context, this.active)
+      } catch {
+        return this.finish('error', '操作结果未能登记，请先核对现场。')
+      }
+    }
     if (call.tool === 'plugin_call' && output.ok && this.active) {
-      taskProgress(this.active, call.args.plugin, output)
       try {
         const refs = researchEvidence(this.context, this.active.state, call.args.plugin, output)
         if (refs.length) output.references = refs.slice(0, 24)
@@ -595,19 +670,60 @@ export class Session {
     const limited = this.active.revised || this.active.exposed
     const safe = kind === 'answer' && safePair({ prompts: this.active.prompts, answer: text })
     const retainRuntime = safe && !limited
-    if (this.thread && this.active.recorded) this.thread.scoped = true
+    const run = this.active
+    if (this.thread?.meter?.reports) run.billing = { ...this.thread.meter }
+    if (this.thread) {
+      this.thread.sources = run.sources
+      this.thread.legacy = run.legacy
+    }
     if (kind === 'answer') {
       try {
-        remember(this.context, this.active.prompts, text, !this.active.recorded, {
+        const scoped = run.sources.size > 0 || run.legacy
+        const basis =
+          scoped && !run.legacy
+            ? { study: this.context.research?.study ?? null, ids: [...run.sources] }
+            : undefined
+        // Never split a model's prose based on guessed wording. A host-confirmed
+        // action count is a separate fragment, independent of any research text.
+        const publicPart =
+          (basis || limited || !safe) &&
+          run.task &&
+          run.usedPlugin &&
+          run.turnProgress.completed &&
+          !run.revised
+            ? {
+                prompts: ['此前的工作台操作（历史状态）'],
+                answer:
+                  '宿主已核实操作成功 ' +
+                  run.turnProgress.completed +
+                  ' 次，失败 ' +
+                  run.turnProgress.failed +
+                  ' 次。有关研究内容需另行核验。',
+                progress: taskReceipt(run.task),
+              }
+            : undefined
+        remember(this.context, this.active.prompts, text, !scoped, {
+          run,
+          basis,
+          publicPart,
+          state: run.state,
           skip: limited || !safe,
           task: this.active.task,
           meter: this.thread?.meter,
           tools: this.active.noteCalls,
         })
+        if (this.thread && this.context.window) {
+          const { stream, revision } = this.context.window
+          this.thread.head = { stream, revision }
+        }
+        if (this.context.window?.folded)
+          this.emit({ kind: 'progress', text: '窗口历史已整理，保留原消息。' })
       } catch {
         this.emit({ kind: 'progress', text: '保存推理上下文失败，重开时请核对历史记录。' })
+        this.resetThread()
       }
     }
+    if (kind !== 'answer') this.interruptRun(run, 'failed')
     clearTimeout(this.active?.timer)
     this.active?.transfers.abort()
     this.active = null
@@ -615,7 +731,15 @@ export class Session {
     if (!retainRuntime) this.resetThread()
     this.emit({ kind, text })
   }
+  interruptRun(run, reason) {
+    try {
+      checkpoint(this.context, run, reason)
+    } catch {
+      /* A concurrent revocation already sealed this request. */
+    }
+  }
   close() {
+    if (this.active) this.interruptRun(this.active, 'interrupted')
     clearTimeout(this.active?.timer)
     this.active?.transfers.abort()
     this.active = null

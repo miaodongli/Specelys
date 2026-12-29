@@ -110,6 +110,46 @@
       api.saved?.(m.path, m.version)
       state()
     }
+    // This channel has no run(), file destination, approval or saved() callback.
+    // The guest serializes a local copy or restores into an empty instance.
+    if (
+      m.type === 'draft' &&
+      api?.draft &&
+      api.restoreDraft &&
+      m.document === currentDocument &&
+      !calls.has(m.call)
+    ) {
+      const ctrl = new AbortController()
+      calls.set(m.call, ctrl)
+      try {
+        const { signal } = ctrl
+        const before = api.snapshot().version
+        if (before !== m.version) throw Error('stale')
+        let output
+        if (m.action === 'capture') {
+          output = await api.draft({ signal })
+          if (!(output instanceof Blob) || !output.size || api.snapshot().version !== before)
+            throw Error('stale')
+        } else if (m.action === 'restore' && m.data instanceof Blob && !api.snapshot().dirty) {
+          await api.restoreDraft(m.data, { signal })
+          state()
+          if (!api.snapshot().dirty) throw Error('dirty')
+        } else throw Error('invalid')
+        signal.throwIfAborted()
+        if (currentDocument !== m.document) throw Error('stale')
+        send({
+          type: 'draftReply',
+          call: m.call,
+          document: m.document,
+          result: { ok: true, output, version: api.snapshot().version },
+        })
+      } catch {
+        send({ type: 'draftReply', call: m.call, document: m.document, result: { ok: false } })
+      } finally {
+        calls.delete(m.call)
+      }
+      return
+    }
     if (m.type !== 'execute' || !api || calls.has(m.call)) return
     const controller = new AbortController()
     calls.set(m.call, controller)
@@ -151,6 +191,8 @@
   function ready() {
     if (!api || !port) return
     const capabilities = ['appearance/1']
+    if (typeof api.draft === 'function' && typeof api.restoreDraft === 'function')
+      capabilities.push('draft/1')
     if (api.view && api.restoreView) capabilities.push('view/1')
     send({ type: 'ready', capabilities, state: api.snapshot() })
     api.ready?.()

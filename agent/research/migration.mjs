@@ -1,4 +1,6 @@
 import { locations } from '../platform/index.mjs'
+import { DatabaseSync } from 'node:sqlite'
+import { indexLegacyWindows } from '../window.mjs'
 import { reject } from './records.mjs'
 
 const additions = `
@@ -34,17 +36,28 @@ INSERT OR IGNORE INTO study_chats SELECT study,chat FROM research_notes WHERE ch
 const version = (db) => db.prepare('PRAGMA user_version').get().user_version
 export function migrate(db, schema) {
   const start = version(db)
-  if (start === 19) return
-  if (start > 19) reject('本机记录来自更新版本，请使用对应版本的 SPS。')
+  if (start === 20) return
+  if (start > 20) reject('本机记录来自更新版本，请使用对应版本的 SPS。')
   const revision = db.prepare('PRAGMA data_version').get().data_version
   // SQLite copies the logical DB including any committed WAL, without copying
   // raw pages while another process might be changing them.
   if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chats'").get()) {
-    db.prepare('VACUUM INTO ?').run(locations.migrationCopy())
+    const path = locations.migrationCopy()
+    db.prepare('VACUUM INTO ?').run(path)
+    const backup = new DatabaseSync(path, { readOnly: true })
+    try {
+      if (
+        version(backup) !== start ||
+        backup.prepare('PRAGMA quick_check').get().quick_check !== 'ok'
+      )
+        reject('备份验证失败，尚未修改原库。')
+    } finally {
+      backup.close()
+    }
   }
   db.exec('PRAGMA temp_store=MEMORY; PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE')
   try {
-    if (version(db) !== 19) {
+    if (version(db) !== 20) {
       if (
         version(db) !== start ||
         db.prepare('PRAGMA data_version').get().data_version !== revision
@@ -64,10 +77,11 @@ export function migrate(db, schema) {
         db.exec(`INSERT INTO research_notes(rowid,${columns}) SELECT sequence,${columns} FROM prior_notes;
           DROP TABLE prior_notes;`)
       } else db.exec(schema)
-      db.exec(additions)
+      if (start < 19) db.exec(additions)
+      if (start === 19) indexLegacyWindows(db)
       if (db.prepare('PRAGMA foreign_key_check').get())
         reject('数据库存在未解析的引用，已回退迁移。')
-      db.exec('PRAGMA user_version=19')
+      db.exec('PRAGMA user_version=20')
     }
     db.exec('COMMIT')
   } catch (e) {

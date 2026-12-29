@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import {
   ArrowLeft,
   SignOut,
@@ -14,6 +14,7 @@ import {
   CircleNotch,
 } from '@phosphor-icons/react'
 import { Dialog } from './Panels'
+import type { Recover } from './RecoveryShelf'
 import { PluginIcon } from './PluginIcon'
 import { forProject, type Plugin } from './plugins'
 import { LabCat } from './brand/LabCat'
@@ -22,6 +23,9 @@ import type { Project } from './library'
 import type { Desk, Prompt, DocumentLink } from './desk'
 import './workbench.css'
 
+const RecoveryShelf = lazy(() =>
+  import('./RecoveryShelf').then(({ RecoveryShelf }) => ({ default: RecoveryShelf })),
+)
 export function Workbench({
   plugins,
   project,
@@ -36,7 +40,9 @@ export function Workbench({
   enter,
   resume,
   desk,
+  recover,
 }: {
+  recover: Recover
   plugins: Plugin[]
   project?: Project
   projects: Project[]
@@ -80,6 +86,16 @@ export function Workbench({
           </button>
         </header>
         {error && <div role="alert">{error}</div>}
+        <Suspense fallback={null}>
+          <RecoveryShelf
+            desk={desk}
+            projects={projects}
+            plugins={plugins}
+            filter={tools ? project?.id || '' : undefined}
+            locked={loading}
+            recover={recover}
+          />
+        </Suspense>
         <div className={tools ? 'wb-picker' : 'wb-columns'}>
           <section>
             <div className="wb-list-top">
@@ -315,6 +331,16 @@ export function Frames({
           <Plus />
         </button>
         <div className="grow" />
+        {current?.draft?.status && (
+          <span
+            className="draft-status"
+            role="status"
+            data-warning={current.draft.warning || undefined}
+            title={current.draft.status}
+          >
+            {current.draft.status}
+          </span>
+        )}
         {current &&
           Array.from(current.running.values()).map((task) => (
             <button

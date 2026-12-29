@@ -283,6 +283,10 @@ export function manage(db, chat, data, identity) {
       }
       case 'forget':
         db.prepare('DELETE FROM window_turns WHERE chat=?').run(chat.id)
+        db.prepare('DELETE FROM window_folds WHERE chat=?').run(chat.id)
+        db.prepare('DELETE FROM window_runs WHERE chat=?').run(chat.id)
+        db.prepare('DELETE FROM window_identities WHERE chat=?').run(chat.id)
+        db.prepare('DELETE FROM window_access WHERE chat=?').run(chat.id)
         affected.add(chat.id)
         break
       case 'add': {

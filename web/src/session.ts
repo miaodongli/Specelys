@@ -1,6 +1,8 @@
 import { fromLocal } from './local.ts'
 export type Service = 'codex' | 'openai' | 'deepseek' | 'glm' | 'kimi' | 'qwen' | `custom_${string}`
 export type Settings = {
+  attempt?: string
+  resume?: boolean
   provider: Service
   model?: string
   effort?: string
@@ -219,7 +221,15 @@ export async function ask(
   control?: (event: HostEvent) => Promise<object | undefined>,
 ) {
   // Only send this request. The trusted bridge builds the window history.
-  const res = await post('', { ...settings, text, session, state }, signal)
+  const res = settings.resume
+    ? await post(
+        '/resume',
+        { session, conversationId: settings.conversationId, attempt: settings.attempt },
+        signal,
+      )
+    : await post('', { ...settings, text, session, state }, signal)
+  if (settings.resume && !res.ok)
+    throw Error('上一轮已断开，没有自动重新执行。请先核对操作记录和工作台。')
   if (res.status === 409) throw Error('上一次请求还在结束，请稍后重试。')
   if (res.status === 429) throw Error('本机正在处理的会话过多，请稍后重试。')
   if (!res.ok || !res.body) throw Error('SPS 本机服务未能启动本轮任务。')

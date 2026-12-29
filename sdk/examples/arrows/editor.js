@@ -73,6 +73,31 @@ function revise(summary, actor, edit = true) {
 }
 SPS.attach({
   snapshot: current,
+  draft() {
+    return new Blob([JSON.stringify({ schema: 1, arrows, selected, name, version })])
+  },
+  async restoreDraft(blob, { signal }) {
+    const start = version
+    const saved = JSON.parse(await blob.text())
+    validate(saved.arrows)
+    check(
+      saved.schema === 1 &&
+        typeof saved.name === 'string' &&
+        Number.isSafeInteger(saved.version) &&
+        saved.version >= 0 &&
+        (!saved.selected || saved.arrows.some((a) => a.id === saved.selected)),
+      '草稿不兼容',
+    )
+    signal.throwIfAborted()
+    if (version !== start || dirty) stale()
+    arrows = saved.arrows
+    selected = saved.selected || 0
+    version = saved.version
+    name = saved.name
+    dirty = true
+    draw()
+    tell('已恢复未保存的编辑')
+  },
   saved: (path, v) => {
     if (v === version) {
       dirty = false

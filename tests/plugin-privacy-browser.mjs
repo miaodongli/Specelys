@@ -130,6 +130,15 @@ await run(async ({ page, btn, info, project, connect, submit, models, shot, send
   await frame.locator('.targets .pending').waitFor({ state: 'hidden', timeout: 45000 })
   assert.equal(await frame.getByLabel('最小峰距', { exact: true }).inputValue(), '55')
   assert.equal(models.length, 11)
+  await page.locator('.draft-status').filter({ hasText: '不支持恢复' }).waitFor()
+  assert.equal(
+    await page.evaluate(
+      async () =>
+        (await (await fetch('/api/drafts', { headers: { 'X-SPS': 'workbench' } })).json()).items
+          .length,
+    ),
+    0,
+  )
   await shot('01-human-b')
   send({ workers: true })
   const workers = await wait('workers')

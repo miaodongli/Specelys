@@ -1,3 +1,4 @@
+import { DraftGuard, discard, loadCopy, type Copy } from './drafts.ts'
 import { registry, forProject, type Plugin } from './plugins.ts'
 import { readAppearance, type Appearance } from './appearance.ts'
 import { request, fileContent, type Project } from './library.ts'
@@ -63,6 +64,8 @@ export type Slot = {
   instance: string
   document: string
   snapshot: Snapshot
+  draft?: DraftGuard
+  reportedDirty?: boolean
   port?: MessagePort
   appearance?: Appearance
   running: Map<string, Task>
@@ -81,7 +84,8 @@ const stale = () => error('stale', '工程或插件已经切换，请重新查�
 const stopped = () => error('cancelled', '操作已停止，之前完成的工作仍然保留。')
 const uuid = () => crypto.randomUUID()
 const headers = { 'X-SPS': 'workbench' }
-const key = (scope: WorkbenchScope, p: Plugin) => scope.kind + '/' + scope.id + '/' + p.id
+const key = (scope: WorkbenchScope, p: Pick<Plugin, 'id'>) =>
+  scope.kind + '/' + scope.id + '/' + p.id
 async function describe(p: Plugin, project?: Project): Promise<Manifest> {
   const res = await fetch(
     '/api/plugins/' +
@@ -131,16 +135,31 @@ function send(slot: Slot, payload: object) {
   if (!slot.closed) slot.port?.postMessage({ ...payload, instance: slot.instance })
 }
 function setSnapshot(slot: Slot, raw: any) {
+  // The legacy snapshot path is never a save acknowledgement. Even a
+  // misbehaving guest cannot turn off leave protection via that path.
+  slot.reportedDirty =
+    raw?.dirty === true ||
+    (!!slot.draft?.takingSnapshot && slot.snapshot.dirty && !slot.saved && !slot.switching)
   slot.snapshot = {
     name: text(raw?.name, 90) || '未命名工程',
-    dirty: raw?.dirty === true,
+    dirty: slot.reportedDirty || (!!slot.draft?.restored && !slot.saved),
     current: text(raw?.current, 360),
     version: Number.isSafeInteger(raw?.version) ? raw.version : 0,
   }
 }
+function validView(view: View) {
+  return (
+    !!view &&
+    Object.keys(view).every((k) => ['x', 'y', 'zoom', 'selection'].includes(k)) &&
+    [view.zoom, view.x, view.y].every(Number.isFinite) &&
+    Array.isArray(view.selection) &&
+    view.selection.length <= 64 &&
+    view.selection.every((id) => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id))
+  )
+}
 const issue = (plugin: string) => '插件 ' + plugin + ' 未安装或已停用，请在插件市场查看。'
 export class Desk {
-  private readonly standalone: WorkbenchScope = { kind: 'standalone', id: uuid() }
+  private standalone: WorkbenchScope = { kind: 'standalone', id: uuid() }
   scope(project?: Project): WorkbenchScope {
     return project ? { kind: 'project', id: project.id } : this.standalone
   }
@@ -211,6 +230,48 @@ export class Desk {
     return warnings
   }
   prompt?: Prompt
+  async discardDraft(entry: Copy) {
+    const { scope, plugin } = entry.meta
+    const release = await hold('sps-doc/' + key(scope, { id: plugin }), 'exclusive')
+    try {
+      await discard(entry)
+    } finally {
+      release()
+    }
+  }
+  async recover(entry: Copy, plugin: Plugin, project?: Project, asNew = false) {
+    const { scope } = entry.meta
+    if (
+      plugin.digest !== entry.package ||
+      plugin.id !== entry.meta.plugin ||
+      !plugin.generation ||
+      (scope.kind === 'project' ? scope.id !== project?.id : !!project)
+    )
+      throw Error('插件版本或工作范围已变化，草稿仍保留。')
+    if (scope.kind === 'standalone' && scope.id !== this.standalone.id) {
+      if (this.visible().length) throw Error('请先处理当前独立工作台。其他草稿仍保留。')
+      this.standalone = { kind: 'standalone', id: scope.id }
+    }
+    const k = key(scope, plugin)
+    if (this.slots.has(k) || this.opening.has(k))
+      throw Error('请先处理该工具当前打开的工程，再恢复草稿。')
+    const bytes = await loadCopy(entry, plugin.generation)
+    if (this.slots.has(k) || this.opening.has(k) || this.scope(project).id !== scope.id)
+      throw Error('工作台已变化，请重新选择。')
+    const slot = await this.open(project, plugin, true)
+    try {
+      if (!slot.draft) throw Error('插件没有恢复接口。')
+      const pane = this.pane(project)
+      pane.width = entry.meta.width
+      pane.expanded = entry.meta.expanded
+      await slot.draft.restore(entry, bytes, asNew)
+      this.rerender()
+      return slot
+    } catch (e) {
+      if (!slot.snapshot.dirty && !slot.running.size) this.dispose(slot)
+      throw e
+    }
+  }
   private queue: Promise<void> = Promise.resolve()
   rerender = () => {}
   reveal = () => {}
@@ -291,6 +352,7 @@ export class Desk {
           releaseShared()
         },
       }
+      slot.draft = new DraftGuard(this, slot)
       this.slots.set(key(scope, p), slot)
       if (activate || !this.current(project)) this.select(slot)
       else this.rerender()
@@ -349,12 +411,15 @@ export class Desk {
     slot.port = port1
     port1.onmessage = ({ data: m }) => {
       if (slot.closed || !m || m.instance !== slot.instance) return
+      if (slot.draft?.receive(m)) return
       switch (m.type) {
         case 'ready':
           if (slot.loaded) break
           slot.loaded = true
           slot.views = Array.isArray(m.capabilities) && m.capabilities.includes('view/1')
-          if (slot.views) send(slot, { type: 'document', document: slot.document })
+          slot.draft?.ready(m.capabilities)
+          if (slot.views || slot.draft?.supported)
+            send(slot, { type: 'document', document: slot.document })
           if (Array.isArray(m.capabilities) && m.capabilities.includes('appearance/1')) {
             slot.appearance = appearance
             // A setting may have changed between postMessage and ready.
@@ -362,18 +427,24 @@ export class Desk {
           }
           slot.connected(true)
           setSnapshot(slot, m.state)
+          slot.draft?.touch()
           this.rerender()
           break
         case 'state':
           setSnapshot(slot, m.state)
           slot.saved?.(!slot.snapshot.dirty)
+          slot.draft?.touch()
           this.rerender()
           break
         case 'view':
-          if (slot.views && m.document === slot.document) slot.view = m.view
+          if (slot.views && m.document === slot.document && validView(m.view)) {
+            slot.view = m.view
+            slot.draft?.touch()
+          }
           break
         case 'changed':
-          if (m.affects && typeof m.summary === 'string') this.notify(slot, text(m.summary))
+          if (!slot.draft?.busy && m.affects && typeof m.summary === 'string')
+            this.notify(slot, text(m.summary))
           break
         case 'manual':
           void this.execute(slot, m.operation, m.params, m.files, 'human')
@@ -452,6 +523,7 @@ export class Desk {
   }
   private dispose(slot: Slot) {
     if (slot.closed) return
+    slot.draft?.stop()
     slot.closed = true
     slot.connected(false)
     slot.saved?.(false)
@@ -494,6 +566,7 @@ export class Desk {
       this.notify(slot, '用户已停止当前工程的计算，请不要重新提交已取消的操作。')
     }
     if (slot.snapshot.dirty) {
+      const initialVersion = slot.snapshot.version
       const canSave = slot.manifest.operations.find((op) => op.mode === 'save')
       const { choice } = await this.question(
         {
@@ -518,7 +591,7 @@ export class Desk {
           this.alert('保存期间有新修改，已保留工程。')
           return false
         }
-      } else if (choice !== '放弃修改') return false
+      } else if (choice !== '放弃修改' || slot.snapshot.version !== initialVersion) return false
     }
     return !slot.closed
   }
@@ -527,6 +600,10 @@ export class Desk {
     slot.switching = true
     try {
       if (!(await this.beforeSwitch(slot, true))) return false
+      if (slot.draft && !(await slot.draft.clear(slot.snapshot.version))) {
+        this.alert('工程或草稿已变化，请保留现场并核对。')
+        return false
+      }
       this.dispose(slot)
       return true
     } finally {
@@ -617,6 +694,11 @@ export class Desk {
         } else if (choice !== '不保存并关闭') return false
       }
       verify()
+      for (const s of slots) {
+        if (s.draft && !(await s.draft.clear(s.snapshot.version)))
+          throw Error('恢复副本发生变化，请保留现场并核对。')
+        verify()
+      }
       for (const s of slots) this.dispose(s)
       this.panes.delete(this.scope(project).id)
       return true
@@ -639,6 +721,11 @@ export class Desk {
       for (const s of targets) if (!(await this.beforeSwitch(s, true))) return false
       if (targets.some((s, i) => s.snapshot.version !== versions[i]))
         throw Error('确认期间有新修改，已保留工程。')
+      for (const s of targets)
+        if (s.draft && !(await s.draft.clear(s.snapshot.version)))
+          throw Error('恢复副本已变化，安装保持不变。')
+      if (targets.some((s, i) => s.snapshot.version !== versions[i]))
+        throw Error('工程已改变，安装保持不变。')
       for (const s of targets) this.dispose(s)
       const release = await hold('sps-active/' + id, 'exclusive')
       try {
@@ -758,7 +845,7 @@ export class Desk {
       }
       // A write can finish while the researcher is still editing. Only
       // auto-close once the guest has acknowledged this precise revision.
-      if (slot.switching && slot.snapshot.dirty) {
+      if (slot.snapshot.dirty || slot.draft?.current) {
         const confirmed = await new Promise<boolean>((resolve) => {
           const timer = window.setTimeout(() => slot.saved?.(false), 3000)
           slot.saved = (ok) => {
@@ -768,8 +855,12 @@ export class Desk {
           }
           send(slot, { type: 'saved', path, version: reply.version })
         })
-        if (!confirmed)
+        if (!confirmed) {
+          if (slot.draft?.restored) slot.snapshot.dirty = true
           return error('stale', '文件已写入，但插件未确认当前修改已保存，工程仍然打开。')
+        }
+        if (slot.draft && !(await slot.draft.clear(reply.version!)))
+          return error('stale', '文件已写入，草稿已改变，请核对当前版本。')
       } else send(slot, { type: 'saved', path, version: reply.version })
     }
     return {
@@ -847,12 +938,20 @@ export class Desk {
           text(value?.summary) || '插件未返回有效回执。',
         )
       if (switching) {
+        const former = slot.draft
+        if (former) {
+          if (!(await former.clear(slot.snapshot.version)))
+            this.alert('已保留先前的恢复副本，请核对。')
+          slot.snapshot.dirty = slot.reportedDirty ?? slot.snapshot.dirty
+        }
         slot.hasInput = files.length > 0
         slot.document = uuid()
         slot.reference = undefined
         slot.savedPath = undefined
         slot.view = undefined
-        if (slot.views) send(slot, { type: 'document', document: slot.document })
+        if (slot.views || slot.draft?.supported)
+          send(slot, { type: 'document', document: slot.document })
+        slot.draft?.touch()
       }
       if (saving) return await this.save(slot, task, value, target)
       const result: Receipt = {
@@ -894,7 +993,11 @@ export class Desk {
             document: s?.document,
             version: s?.snapshot.version,
             current: s
-              ? '已打开' + (s.snapshot.dirty ? '，未保存' : '') + ' · 版本 ' + s.snapshot.version
+              ? '已打开' +
+                (s.draft?.restored ? '，恢复副本' : '') +
+                (s.snapshot.dirty ? '，未保存' : '') +
+                ' · 版本 ' +
+                s.snapshot.version
               : undefined,
           }
         }),

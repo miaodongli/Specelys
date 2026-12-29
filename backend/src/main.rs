@@ -81,6 +81,7 @@ fn router(root: PathBuf, port: u16, life: lifecycle::Lifecycle) -> Router {
             "/api/plugins/download",
             post(plugins::download).layer(DefaultBodyLimit::max(4096)),
         )
+        .merge(plugins::drafts::routes())
         .merge(agent::routes())
         .merge(lifecycle::routes(life.clone()))
         .fallback_service(ServeDir::new(root))

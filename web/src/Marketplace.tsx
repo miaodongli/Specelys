@@ -517,7 +517,7 @@ export default function Marketplace({
                 <Dialog title={'卸载 ' + plugin.name} close={() => confirm(false)}>
                   <p>
                     卸载将关闭插件界面并撤下 Agent
-                    操作。对话和已保存的文件保留，重新安装兼容版本后才能打开工程。
+                    操作。对话、已保存文件和本机恢复草稿会保留。恢复草稿需要重新安装相同的插件包。
                   </p>
                   <div className="mp-confirm">
                     <button className="outline" onClick={() => confirm(false)}>

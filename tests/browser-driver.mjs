@@ -43,6 +43,7 @@ export async function run(check) {
       process.env.SPS_CATALOG || '',
       process.env.SPS_CHECK_PORT || '0',
       process.env.SPS_TEST_LIBRARY || '',
+      ...(process.env.SPS_LONG_IDLE === '1' ? ['--long-idle'] : []),
     ],
     { windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] },
   )
@@ -77,33 +78,40 @@ export async function run(check) {
       ? local(process.env.SPS_SCREENSHOTS)
       : join(local(info.home), 'screens')
     mkdirSync(dir, { recursive: true })
-    browser = await chromium.launch({
-      channel: 'chrome',
-      headless: true,
-      args: ['--disable-background-networking'],
-    })
-    const ctx = await browser.newContext({
-      acceptDownloads: true,
-      viewport: { width: 1550, height: 960 },
-      locale: 'zh-CN',
-    })
-    ctx.on('page', (p) => {
-      p.setDefaultTimeout(18000)
-      p.on('pageerror', (e) => {
-        console.error('Page error', e.message)
-        issues.push(e.message)
+    let ctx
+    const launch = async () => {
+      browser = await chromium.launch({
+        channel: 'chrome',
+        headless: true,
+        args: ['--disable-background-networking'],
       })
-      p.on('console', (m) => {
-        if (m.type() === 'error') console.error('Chrome', m.text().slice(0, 240))
+      ctx = await browser.newContext({
+        acceptDownloads: true,
+        viewport: { width: 1550, height: 960 },
+        locale: 'zh-CN',
       })
-    })
-    ctx.on('requestfailed', (r) => {
-      if (r.failure()?.errorText !== 'net::ERR_ABORTED') console.log('failed', r.url(), r.failure())
-    })
-    ctx.on('response', (r) => {
-      const u = new URL(r.url())
-      if (u.pathname.startsWith('/api/')) network.push([Date.now(), u.pathname, r.status()])
-    })
+      ctx.on('page', (p) => {
+        p.setDefaultTimeout(18000)
+        p.on('pageerror', (e) => {
+          console.error('Page error', e.message)
+          issues.push(e.message)
+        })
+        p.on('console', (m) => {
+          if (m.type() === 'error') console.error('Chrome', m.text().slice(0, 240))
+        })
+      })
+      ctx.on('requestfailed', (r) => {
+        if (r.failure()?.errorText !== 'net::ERR_ABORTED')
+          console.log('failed', r.url(), r.failure())
+      })
+      ctx.on('response', (r) => {
+        const u = new URL(r.url())
+        if (u.pathname.startsWith('/api/')) network.push([Date.now(), u.pathname, r.status()])
+      })
+
+      console.log('Chrome', browser.version())
+    }
+    await launch()
     const visit = async (p, hash = '') => {
       const attempts = process.env.SPS_CHECK_PORT === 'default' ? 1 : 5
       for (let i = 0; i < attempts; i++) {
@@ -163,11 +171,21 @@ export async function run(check) {
         await btn('发送').waitFor()
       }
     }
-    const restart = async (hash = '') => {
-      await page.goto('about:blank')
-      send({ restart: true })
+    const restart = async (
+      hash = '',
+      { newBrowser = false, yesterday = false, crashServer = false } = {},
+    ) => {
+      if (newBrowser) await browser.close()
+      else await page.goto('about:blank')
+      send({ restart: true, yesterday, crashServer })
+      if (crashServer) await wait('crashed')
       info = await wait('ready')
+      if (newBrowser) {
+        await launch()
+        page = await ctx.newPage()
+      }
       await visit(page, hash)
+      return { page, ctx, info }
     }
     await check({
       page,

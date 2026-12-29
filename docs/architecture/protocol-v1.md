@@ -18,7 +18,7 @@
 
 宿主依据工作范围和已安装插件分配工作台位置，每个位置仅有一个当前工程。一个窗口取得编辑权。每次挂载的 instance、插件安装 generation、工程 document、计算 job、工具调用 call 各自独立。插件决定哪些变化要增加 version 并更新 resultId，engineVersion 单独表示引擎。结果翻页时带原 resultId，发现过期立即拒绝，先取新结果再从头比较。
 
-插件的 GUI 和 Agent 必须共享同一份内存状态、参数校验与执行函数。修改只在应用时生效。对计算有影响的人工变更使相关旧任务失效，并局部重算，通知正在用它的那一轮，其他任务继续。查看操作由插件判断是否影响输入。空闲状态绝不发送推理请求。工程切换先询问要继续计算还是停止切换，再处理保存、放弃或取消。停止只丢弃未提交的计算，保留已有修改。关闭工程后不恢复未保存状态。
+插件的 GUI 和 Agent 必须共享同一份内存状态、参数校验与执行函数。修改只在应用时生效。对计算有影响的人工变更使相关旧任务失效，并局部重算，通知正在用它的那一轮，其他任务继续。查看操作由插件判断是否影响输入。空闲状态绝不发送推理请求。工程切换先询问要继续计算还是停止切换，再处理保存、放弃或取消。停止只丢弃未提交的计算，保留已有修改。用户明确放弃后不再恢复该草稿。意外退出可按下述可选协议恢复最后成功保护的版本。
 
 ## 操作和回执
 
@@ -123,5 +123,43 @@ button, input { font-size: var(--sps-ui-size, 14px); }
 
 1. `ready.capabilities` 声明 `view/1`。宿主以 `document` 传递当前工程身份。插件通过 `SPS.view()` 或正常 `state` 发送 `{type:'view',document,view}`。只接收当前实例、当前工程的事件。
 2. 可保存的视图只含 `zoom`、`x`、`y` 这三个有界数值和 `selection`（最多 64 个稳定 UUID）。禁止传业务数据、任意文本、路径或凭据。未实现稳定标识的插件可把选择和参数保存在自己的专业格式中。
-3. 只有明确保存进度且存在合格的专业工程引用，宿主才记录视图。重开时校验身份、代次与文件版本，再向声明 `mode=open` 且 ID 为 `open` 的操作交付本机文件。完成后可接收 `restoreView`。插件负责校验选区仍存在，只更新视图，不能重算、改脏标记或通知模型。
+3. 写入正式项目布局须明确保存进度且存在合格的专业工程引用。私有恢复草稿可独立记录受限视图。重开时校验身份、代次与文件版本，再向声明 `mode=open` 且 ID 为 `open` 的操作交付本机文件。完成后可接收 `restoreView`。插件负责校验选区仍存在，只更新视图，不能重算、改脏标记或通知模型。
 4. 保存进度时，插件需对 `saved(path, version)` 更新相同版本的状态。未确认或有并发编辑时保留现场。只导出不清除工程修改。协议兼容与操作凭据见[工作台](workbench.md)。
+
+## 可选的本机恢复草稿
+
+协议仍为 `sps/1`，无需改清单的协议范围。插件具备 `input` 和 `output` 权限，在同一个 [SPS.attach](../../sdk/v1.js) 中提供两个函数。SDK 只在二者都存在时声明 `ready.capabilities` 中的 `draft/1`。宿主随后通过原端口发送当前 `document` 身份。该能力和 `view/1`、`appearance/1` 分别协商。插件的业务格式、字节版本和兼容校验由插件自己定义。
+
+| 方向 | 字段 | 语义 |
+| --- | --- | --- |
+| 宿主 → 插件 | `{type:'draft',instance,document,call,action:'capture',version}` | 调用 `draft({signal})`，返回非空 Blob 或对应 Promise，最大 128 MiB |
+| 宿主 → 插件 | `{type:'draft',instance,document,call,action:'restore',version,data}` | `data` 为 Blob，`version` 为当前接收工程版本。准备一个干净实例，调用 `restoreDraft(data,{signal})` |
+| 插件 → 宿主 | `{type:'draftReply',instance,document,call,result:{ok:true,version,output?}}` | 抓取时 `output` 为 Blob。恢复先发送新状态，再返回恢复后的版本。恢复成功必须保持 `dirty:true` |
+| 任一操作失败 | `result:{ok:false}` | 保留上次成功副本。宿主超时 20 秒发送 `cancel`。匹配工程、实例、请求和当前版本后才接受结果，不把插件异常原文送给 Agent |
+
+把下面的两个方法加入已有插件对象即可。示例中的 `model`、`revision`、`dirty` 是插件本身的状态，`validateProject` 和 `redraw` 由专业插件提供。可以参考[可运行的 Arrow Lab](../../sdk/examples/arrows/editor.js)。
+
+```js
+draft({ signal }) {
+  signal.throwIfAborted()
+  return new Blob([JSON.stringify({ schema: 1, model, revision })])
+},
+async restoreDraft(data, { signal }) {
+  const before = revision
+  const next = JSON.parse(await data.text())
+  if (next.schema !== 1 || !Number.isSafeInteger(next.revision) || next.revision < 0)
+    throw Error('不兼容的草稿')
+  validateProject(next.model)
+  signal.throwIfAborted()
+  if (dirty || revision !== before) throw Error('工程已修改')
+  model = next.model
+  revision = next.revision
+  dirty = true
+  redraw()
+}
+```
+
+- 生成草稿不得写正式文件、导出、改选择、清空未保存状态或触发计算。草稿通道没有目标路径、计算任务句柄、模型凭据或 `saved` 回调。编辑时正常发送 `SPS.changed` 并更新 `snapshot().version`。独立视图变化可用 `SPS.view()`。
+- 插件在临时结构中解析和校验，确认没有交错修改、取消或换工程后再一次性替换。只有能够稳定恢复的选区、参数、视野和撤销历史才应序列化。排除临时文件句柄、访问令牌和运行中的计算。SDK 会再检查版本、当前工程、取消信号和恢复后的未保存标记。
+- 对没有声明 `draft/1` 的旧插件，仅当具备输入输出、没有计算权限、明确声明无必填参数的 `save` 和 `open` 同名模式操作时，允许在纯 GUI 通道使用原生 Blob 往返。宿主不给出写盘目标，不创建计算操作凭据，不发送正式保存通知。只在空白实例中重新打开原生副本，由宿主维持未保存标记。有写盘副作用的保存命令不能作为抓取接口。
+- 未获支持、返回无效内容或当前版本无法核对时，保留现有离开保护和最后完好副本。插件包变更后，恢复要求原包摘要一致。重新安装同一个包可再次核验。详见[写入和清理规则](workbench.md#本机恢复草稿)。

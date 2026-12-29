@@ -34,6 +34,19 @@ pub(crate) fn state_dir(name: &str, create: bool) -> io::Result<PathBuf> {
 pub(crate) fn private_dir(path: &Path) -> io::Result<()> {
     fs::DirBuilder::new().mode(0o700).create(path)
 }
+pub(crate) fn require_private(path: &Path) -> io::Result<()> {
+    let info = path.symlink_metadata()?;
+    // SAFETY: geteuid has no preconditions.
+    if info.is_dir()
+        && info.mode() & 0o077 == 0
+        && info.uid() == unsafe { libc::geteuid() }
+        && path.canonicalize()? == path
+    {
+        Ok(())
+    } else {
+        Err(io::ErrorKind::PermissionDenied.into())
+    }
+}
 pub(crate) fn create_private(path: &Path, executable: bool) -> io::Result<File> {
     OpenOptions::new()
         .write(true)

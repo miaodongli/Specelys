@@ -616,3 +616,128 @@ test('临时授权到期停止等待中的工具，后续轮不再沿用旧字�
   assert.ok(!JSON.stringify(f.bodies.at(-1)).includes('TTL_ONLY_625'))
   assert.equal(f.bodies.length, 3)
 })
+
+test(
+  '重建后发送到真实 Core 的历史包含绘图方案，空列表不会限制公开问答',
+  { timeout: 35000 },
+  async (t) => {
+    const f = await fixture(t, 'deepseek')
+    const state = {
+      plugins: [{ id: 'ink', name: '画板', document: crypto.randomUUID(), version: 5 }],
+    }
+    f.replies.push(
+      call('research', { action: 'list' }),
+      say('PLAN_stones_25'),
+      call('plugin_call', { plugin: 'ink', operation: 'arrange' }),
+      say('RESULT_shore_25'),
+    )
+    await f.start('TASK_lake_25', state)
+    const n = f.events.length
+    const promise = f.start('按前面的计划继续', state)
+    const e = await nextCall({ events: f.events })
+    assert(f.events.indexOf(e) >= n)
+    state.plugins[0].version = 15
+    f.session.report({
+      id: e.id,
+      result: {
+        ok: true,
+        version: 15,
+        code: 'ok',
+        board: structuredClone(state),
+        summary: 'LOCAL_RECEIPT',
+      },
+    })
+    await promise
+    for (const [provider, model, st] of [
+      ['openai', 'gpt-5.4-mini', state],
+      ['deepseek', 'deepseek-flash', { plugins: [] }],
+    ]) {
+      f.choose(provider, model)
+      f.replies.push(say('继续'))
+      await f.start('核实历史', st)
+      const body = JSON.stringify(f.bodies.at(-1).input)
+      for (const tag of ['TASK_lake_25', 'PLAN_stones_25', 'RESULT_shore_25'])
+        assert.equal(body.split(tag).length - 1, 1, tag)
+      assert.doesNotMatch(body, /LOCAL_RECEIPT|function_call_output|PRIVATE_REASONING/)
+      assert.ok(!body.includes(state.plugins[0].document))
+    }
+  },
+)
+test(
+  '普通笔记按来源复核，工程变更不吞掉答复，撤回后保留公开历史',
+  { timeout: 25000 },
+  async (t) => {
+    const f = await fixture(t)
+    f.replies.push(say('PUBLIC_PLAN_1901'))
+    await f.start('规划面板')
+    const note = f.ui('add', { kind: 'constraint', text: 'OWN_NOTE_191' }).entries[0]
+    const id = crypto.randomUUID()
+    const state = (version) => ({ plugins: [{ id: 'panel', name: '画板', document: id, version }] })
+    f.replies.push(
+      call('research', { action: 'list' }),
+      say('PRIVATE_NOTE_REPLY_191'),
+      say('核对结束'),
+      say('已撤回'),
+    )
+    await f.start('核对自己的笔记', state(5))
+    f.session.resetThread()
+    await f.start('查询仍可用的信息', state(15))
+    assert.match(JSON.stringify(f.bodies.at(-1).input), /PRIVATE_NOTE_REPLY_191/)
+    f.ui('withdraw', { id: note.id, expected: note.status })
+    await f.start('重新核对')
+    assert.match(JSON.stringify(f.bodies.at(-1).input), /PUBLIC_PLAN_1901/)
+    assert.doesNotMatch(
+      JSON.stringify(f.bodies.at(-1).input),
+      /PRIVATE_NOTE_REPLY_191|OWN_NOTE_191/,
+    )
+  },
+)
+
+test(
+  '带笔记的工具回合撤权后仍能接续公开目标和累计回执，不能恢复混合答复',
+  { timeout: 25000 },
+  async (t) => {
+    const f = await fixture(t)
+    const id = crypto.randomUUID()
+    const state = (version) => ({
+      plugins: [{ id: 'layout', document: id, version, name: '排版' }],
+    })
+    const edit = async (version, prompt, answer) => {
+      const at = f.events.length
+      f.replies.push(call('plugin_call', { plugin: 'layout', operation: 'adjust' }), say(answer))
+      const done = f.start(prompt, state(version - 1))
+      let event
+      for (let i = 0; i < 600 && !event; i++) {
+        event = f.events.slice(at).find((e) => e.kind === 'call')
+        if (!event) await pause()
+      }
+      assert.ok(event)
+      f.session.report({
+        id: event.id,
+        result: { ok: true, code: 'ok', version, board: state(version) },
+      })
+      await done
+    }
+    await edit(1, '先核对版面 PUBLIC_TASK_191', '上方留白 PUBLIC_MARGIN_191')
+    const note = f.ui('add', { kind: 'condition', text: 'UNSHARE_NOTE_191' }).entries[0]
+    await edit(2, '按待确认条件调整 UNSHARE_REQUEST_191', '条件调整 UNSHARE_REPLY_191')
+    f.ui('withdraw', { id: note.id, expected: note.status })
+    f.replies.push(say('核对结束'))
+    await f.start('继续核对', state(3))
+    const input = f.bodies.at(-1).input
+    const text = JSON.stringify(input)
+    assert.match(text, /PUBLIC_MARGIN_191/)
+    assert.match(text, /PUBLIC_TASK_191/)
+    assert.doesNotMatch(text, /UNSHARE_|function_call|documentKey|localId|adjust/)
+    assert(!text.includes(id))
+    const task = JSON.parse(
+      input
+        .filter((x) => x.role === 'user')
+        .at(-1)
+        .content.at(-1).text,
+    ).context.task
+    assert.equal(task.completed, 2)
+    assert.equal(task.lastSuccess.version, 2)
+    assert.equal(task.lastSuccess.validity, 'stale')
+  },
+)

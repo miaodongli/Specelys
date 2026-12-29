@@ -1,6 +1,13 @@
 // This library stores local projects and conversations. A project uses its
 // selected folder locally. Only a filtered working copy is visible to Core.
-import { schema, audienceFor, enabled, sessionState, invalidate } from './research/records.mjs'
+import {
+  schema,
+  audienceFor,
+  enabled,
+  sessionState,
+  invalidate,
+  digest,
+} from './research/records.mjs'
 import { expiration, overview } from './research/view.mjs'
 import { manage } from './research/manage.mjs'
 import { migrate } from './research/migration.mjs'
@@ -14,6 +21,7 @@ import { locations, files } from './platform/index.mjs'
 import { permissionSchema, permissionSettings, storeFor } from './permissions/store.mjs'
 import {
   openWindow,
+  startRun,
   appendWindow,
   forkWindow,
   selectModel,
@@ -22,6 +30,8 @@ import {
 } from './window.mjs'
 export { safePair } from './window.mjs'
 import { DatabaseSync } from 'node:sqlite'
+import { publicTask } from './task.mjs'
+import { runInfo } from './window-budget.mjs'
 import { tokenWindow } from './capacity.mjs'
 import {
   workbenchSchema,
@@ -140,7 +150,13 @@ function cleanMessage(m) {
     m.role === 'tool' && ['research', 'research-warning'].includes(m.activity)
       ? m.activity
       : undefined
-  return { role: m.role, text, service, ...(activity ? { activity } : {}) }
+  return {
+    role: m.role,
+    text,
+    service,
+    ...(m.role === 'you' && validId(m.attempt) ? { attempt: m.attempt } : {}),
+    ...(activity ? { activity } : {}),
+  }
 }
 // Local, deterministic titles. A rename is independent of message appends;
 // appending to an older tab cannot undo a concurrent rename.
@@ -236,7 +252,12 @@ function saveChat(db, chat) {
     const existing = JSON.parse(old.messages)
     if (
       existing.length > messages.length ||
-      existing.some((m, i) => m.role !== messages[i].role || m.text !== messages[i].text)
+      existing.some(
+        (m, i) =>
+          m.role !== messages[i].role ||
+          m.text !== messages[i].text ||
+          m.attempt !== messages[i].attempt,
+      )
     )
       bad('这条会话已有其他修改，已保护原记录。请从侧栏重新打开。')
     if (
@@ -267,6 +288,37 @@ function readChat(db, id) {
   const row = db.prepare('SELECT * FROM chats WHERE id=?').get(id)
   if (!row) bad('没有找到这条会话。')
   return { ...row, messages: JSON.parse(row.messages) }
+}
+// A completed public answer can win the race against the renderer saving the
+// final bubble. Reconcile from a matching host commit, never run the prompt.
+function restoredChat(db, id) {
+  const chat = readChat(db, id)
+  const i = chat.messages.findLastIndex((m) => m.role === 'you' && m.attempt)
+  if (
+    i < 0 ||
+    chat.messages.slice(i + 1).some((m) => ['agent', 'boundary', 'error'].includes(m.role))
+  )
+    return chat
+  const row = db
+    .prepare(
+      `SELECT t.pair FROM window_runs r JOIN window_turns t
+    ON r.chat=t.chat AND r.stream=t.stream AND r.revision=t.seq
+    WHERE r.request=? AND r.chat=? AND r.anchor=? AND r.state='complete' AND t.audience IS NULL`,
+    )
+    .get(chat.messages[i].attempt, id, i)
+  if (row) {
+    const pair = JSON.parse(row.pair)
+    const n = chat.messages.findLastIndex((m) => m.role === 'you')
+    if (
+      pair.anchor === n &&
+      safePair(pair) &&
+      pair.prompts.at(-1) === chat.messages[n].text.trim()
+    ) {
+      chat.messages.push({ role: 'agent', text: pair.answer })
+      db.prepare('UPDATE chats SET messages=? WHERE id=?').run(JSON.stringify(chat.messages), id)
+    }
+  }
+  return chat
 }
 // The model has no access to the browser's local file operations. The project
 // ID resolves through the same pinned root and exclusions as a normal turn.
@@ -335,7 +387,7 @@ export async function projectFile({
   }
 }
 
-export function library(data, identity) {
+export function library(data, identity, declaredWindow) {
   if (data.action === 'workbench') {
     const { workspace, check } = browserWorkspace(data.projectId)
     try {
@@ -406,8 +458,10 @@ export function library(data, identity) {
         return renameChat(db, data)
       case 'forkChat':
         return forkChat(db, data)
+      case 'windowStatus':
+        return windowStatus(db, data, identity, declaredWindow)
       case 'readChat':
-        return readChat(db, data.id)
+        return restoredChat(db, data.id)
       case 'saveChat':
         return saveChat(db, data.chat)
       case 'addProject':
@@ -420,7 +474,7 @@ export function library(data, identity) {
       default:
         bad()
     }
-  }, ['addProject', 'saveChat', 'preference', 'renameChat', 'forkChat', 'research', 'space', 'permissions'].includes(data.action))
+  }, ['addProject', 'readChat', 'saveChat', 'preference', 'renameChat', 'forkChat', 'research', 'space', 'permissions'].includes(data.action))
 }
 
 // Only host-verified turns can accompany the current user's request.
@@ -456,7 +510,9 @@ export function prepareContext(
     research.expiry = expiration(db, research)
     research.target = targetFor(db, research, studyTarget)
     const capacity = tokenWindow(provider, model, declaredWindow)
-    const window = openWindow(db, chat, identity, research, fingerprint(state), capacity)
+    const window = openWindow(db, chat, identity, research, fingerprint(state), capacity, state)
+    const { last, hint } = runInfo(db, window, true)
+    if (hint?.task) window.task = hint.task
     return {
       ...folder,
       capacity,
@@ -474,7 +530,18 @@ export function prepareContext(
       layers: {
         ...overview(db, research, state),
         ...(research.target ? { editing: { study: true, page: !!research.target.page } } : {}),
-        ...(window.task ? { task: window.task } : {}),
+        ...(window.task ? { task: publicTask(window.task, state) } : {}),
+        ...(last && last.state !== 'complete'
+          ? {
+              interruption: {
+                state: 'verify',
+                ...(hint?.request ? { request: hint.request } : {}),
+                completed: last.completed,
+                failed: last.failed,
+                unconfirmed: last.pending > 0,
+              },
+            }
+          : {}),
       },
     }
   }, !!projectId)
@@ -519,6 +586,101 @@ export function researchEvidence(ctx, state, plugin, output) {
   if (!s || !enabled(s)) return []
   return use((db) => (current(db, s) ? observe(db, s, state, plugin, output) : []), true)
 }
+// Record counters and an intent marker, never a serialized operation or private tool result.
+// Only short, validated goals and host task state can help a later process
+// inspect an interrupted turn. No renderer history, tool input, or model stream.
+function pendingHint(run) {
+  if (!run?.task || run.exposed || run.revised || run.legacy || run.sources?.size || run.wroteNote)
+    return null
+  const request = run.task.latestRequest || run.task.initialRequest
+  return JSON.stringify({ task: run.task, request })
+}
+export function beginRun(ctx, attempt, fresh, run) {
+  if (!ctx?.window) return
+  const w = ctx.window
+  use((db) => {
+    const chat = readChat(db, w.chat)
+    if (!current(db, ctx.research) || chat.model !== w.model || chat.provider !== w.provider)
+      bad('本轮连接或授权已改变，请重新打开会话。')
+    let anchor = null
+    if (attempt != null) {
+      if (!validId(attempt)) bad()
+      anchor = chat.messages.findLastIndex((m) => m.role === 'you')
+      if (
+        anchor < 0 ||
+        chat.messages[anchor].attempt !== attempt ||
+        (run &&
+          digest(chat.messages[anchor].text.trim()) !==
+            (ctx.requestDigest ?? digest(run.prompts.at(-1))))
+      )
+        bad('消息已变更，请核对最新会话。')
+    }
+    startRun(db, w, attempt ?? randomUUID(), anchor, fresh, pendingHint(run))
+  }, true)
+}
+
+function updateRun(db, w, run, state) {
+  const stamp = Date.now()
+  const progress = run.turnProgress || {}
+  const report = run.usage
+  const usage = report
+    ? JSON.stringify({
+        used: report.used,
+        capacity: report.capacity,
+        estimated: report.estimated,
+        phase: report.phase,
+        ...(run.billing?.reports ? { billing: run.billing } : {}),
+      })
+    : null
+  const changed = db
+    .prepare(
+      `UPDATE window_runs SET state=?,completed=?,failed=?,pending=?,usage=coalesce(?,usage),
+     compacted=coalesce(?,compacted),updated=?,revision=?,hint=?
+     WHERE request=? AND chat=? AND stream=? AND state='working'`,
+    )
+    .run(
+      state,
+      progress.completed || 0,
+      progress.failed || 0,
+      run.unconfirmed || 0,
+      usage,
+      run.compactedAt ?? null,
+      stamp,
+      state === 'complete' && w.revision === w.baseRevision ? null : w.revision,
+      state === 'complete' ? null : pendingHint(run),
+      w.request,
+      w.chat,
+      w.stream,
+    )
+  if (!changed.changes) bad('操作记录已失效，先核对工作台。')
+}
+
+export function checkpoint(ctx, run, state = 'working') {
+  if (!ctx?.window?.request) return
+  use((db) => updateRun(db, ctx.window, run, state), true)
+}
+
+function windowStatus(db, data, identity, declaredWindow) {
+  const chat = readChat(db, data.id)
+  if (!identity || chat.provider !== data.provider || chat.model !== data.model) return {}
+  const research = {
+    ...sessionState(db, chat.id),
+    audience: audienceFor(chat, identity),
+    projectId: chat.projectId,
+  }
+  const window = openWindow(
+    db,
+    chat,
+    identity,
+    research,
+    fingerprint(data.state),
+    tokenWindow(chat.provider, chat.model, declaredWindow),
+    data.state,
+  )
+  if (!window.stream) return {}
+  return { ...window.usage, ...runInfo(db, window) }
+}
+
 export function remember(
   ctx,
   prompts,
@@ -526,11 +688,17 @@ export function remember(
   portable = !Object.values(ctx?.layers || {}).some(
     (rows) => Array.isArray(rows) && rows.some((r) => r.kind !== 'plugin'),
   ),
-  { skip = false, meter, tools = 0, task } = {},
+  { skip = false, meter, tools = 0, task, run, basis, publicPart, state } = {},
 ) {
   if (!ctx?.window || !prompts.length || !answer) return
   const w = ctx.window
-  const pair = { prompts, answer, ...(portable ? {} : { portable: false }) }
+  const pair = {
+    prompts,
+    answer,
+    ...(portable ? {} : { portable: false }),
+    ...(basis ? { basis } : {}),
+    ...(publicPart ? { publicPart } : {}),
+  }
   skip ||= !safePair(pair)
   use((db) => {
     const chat = readChat(db, ctx.conversationId)
@@ -549,10 +717,26 @@ export function remember(
         tools,
       )
     else db.prepare('DELETE FROM research_usage WHERE chat=?').run(ctx.conversationId)
-    if (skip || ctx.research.epoch !== epoch) return
+    if (skip || ctx.research.epoch !== epoch) {
+      // A one-shot release may prevent retaining either side of the exchange.
+      // A host-confirmed count is still useful. Never carry the input, output,
+      // operation arguments, identifiers or a model-written plan across here.
+      if (run && w.request && publicPart && ctx.research.epoch === epoch) {
+        const { prompts, answer, progress } = publicPart
+        const receipt = { prompts, answer, receiptOnly: true }
+        if (!safePair(receipt) || !appendWindow(db, w, receipt, progress, ctx.research, state))
+          bad('对话已更新，未写入本次工作台进度。')
+      }
+      if (run && w.request) updateRun(db, w, run, 'complete')
+      return
+    }
     const anchor = chat.messages.findLastIndex((m) => m.role === 'you')
     if (anchor >= 0 && chat.messages[anchor].text.trim() === prompts.at(-1)) pair.anchor = anchor
-    appendWindow(db, w, pair, task)
+    const appended = appendWindow(db, w, pair, task, ctx.research, state)
+    if (run && w.request) {
+      if (!appended) bad('另一页面已更新窗口，未合并过时回复。')
+      updateRun(db, w, run, 'complete')
+    }
   }, true)
 }
 // Match file identity, not a user-supplied suffix. A plugin export renamed

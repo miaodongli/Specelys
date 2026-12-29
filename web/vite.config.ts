@@ -5,7 +5,12 @@ export default defineConfig({
     assetsInlineLimit: 0,
     rolldownOptions: {
       output: {
-        codeSplitting: { groups: [{ name: 'formulas', test: /node_modules[\\/]katex[\\/]/ }] },
+        codeSplitting: {
+          groups: [
+            { name: 'react-runtime', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
+            { name: 'formulas', test: /node_modules[\\/]katex[\\/]/ },
+          ],
+        },
       },
     },
   },

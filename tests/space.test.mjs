@@ -116,7 +116,7 @@ test('0.18 合成旧库升级保留授权和逐行内容，快照可独立回退
   assert.equal(ui('list').studies.length, 0)
   assert.equal(b.run({ action: 'get', id }).items[0].text, '严格控温')
   const upgraded = new DatabaseSync(dbFile)
-  assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version, 19)
+  assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version, 20)
   assert.deepEqual(upgraded.prepare('PRAGMA foreign_key_check').all(), [])
   assert.deepEqual(snapshot(upgraded), before)
   upgraded.close()

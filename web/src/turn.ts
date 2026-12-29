@@ -16,6 +16,9 @@ export class Turn {
   locks = new Map<string, () => void>()
   running = 0
   usage?: import('./context').ContextUsage
+  get compactCancelled() {
+    return this.usage?.phase === 'cancelled'
+  }
   completed = false
   release(id: string) {
     this.locks.get(id)?.()
@@ -33,6 +36,7 @@ export class Turn {
   request?: AbortController
   supplement?: AbortController
   session?: string
+  attempt?: string
   idle?: { expires: number; timer: number }
   inUse = new Set<string>()
   events: string[] = []
@@ -62,6 +66,7 @@ export class Turn {
     this.supplement = undefined
   }
   finish() {
+    this.attempt = undefined
     this.clearPrompts()
     this.partial = ''
     this.summary = ''

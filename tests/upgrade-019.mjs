@@ -21,6 +21,16 @@ import { pathToFileURL } from 'node:url'
 import { sandbox } from './isolation-fixture.mjs'
 const previous = process.env.SPS_OLD_CLI
 const candidate = process.env.SPS_CLI
+const base = execFileSync(previous, ['--version'], { encoding: 'utf8' }).trim()
+const priorWindow = /^0\.19\.0/.test(base)
+const schemaVersion = (path) => {
+  const db = new DatabaseSync(path, { readOnly: true })
+  try {
+    return db.prepare('PRAGMA user_version').get().user_version
+  } finally {
+    db.close()
+  }
+}
 const hash = (f) => createHash('sha256').update(readFileSync(f)).digest('hex')
 const api = (cli, module) =>
   import(pathToFileURL(resolve(dirname(realpathSync(cli)), '..', 'agent', module + '.mjs')))
@@ -30,6 +40,19 @@ const snapshot = (path) => {
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), [])
     assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok')
     const tables = [
+      ...(priorWindow
+        ? [
+            'window_access',
+            'window_turns',
+            'workbench_visits',
+            'saved_documents',
+            'study_chats',
+            'page_revisions',
+            'study_pages',
+            'study_changes',
+            'local_only_files',
+          ]
+        : []),
       'projects',
       'chats',
       'preferences',
@@ -56,8 +79,8 @@ const snapshot = (path) => {
 }
 test('真实旧安装生成的合成库可升级、复核授权、原样回退，安装范围和连接不变', async (t) => {
   assert(previous && candidate)
-  assert.match(execFileSync(previous, ['--version'], { encoding: 'utf8' }), /^0\.18\.0/)
-  assert.match(execFileSync(candidate, ['--version'], { encoding: 'utf8' }), /^0\.19\.0/)
+  assert.match(base, /^0\.(?:18|19)\.0/)
+  assert.match(execFileSync(candidate, ['--version'], { encoding: 'utf8' }), /^0\.19\.[01]/)
   process.env.SPS_CLI = previous
   const s = await sandbox(t, { absent: true })
   const home = s.home,
@@ -122,6 +145,35 @@ test('真实旧安装生成的合成库可升级、复核授权、原样回退�
     'upgrade-account',
   )
   old.remember(oldContext, ['LEGACY_PRIVATE_REQUEST'], 'LEGACY_PRIVATE_REPLY')
+  const sketch = randomUUID()
+  const doc = randomUUID()
+  const work = (version) => ({ plugins: [{ id: s.id, document: doc, version }] })
+  const draw = { ...chat(sketch), messages: [{ role: 'you', text: '保留空白 LEGACY_PUBLIC_191' }] }
+  if (priorWindow) {
+    const save = () => old.library({ action: 'saveChat', chat: draw })
+    const prepare = (state) =>
+      old.prepareContext({ ...draw, state, conversationId: sketch }, 'upgrade-account')
+    save()
+    old.remember(prepare(work(5)), [draw.messages[0].text], 'LEGACY_PLAN_191', true)
+    const input = '沿岸画一排树 LEGACY_TASK_191'
+    draw.messages.push({ role: 'agent', text: 'LEGACY_PLAN_191' }, { role: 'you', text: input })
+    save()
+    const seen = prepare(work(5))
+    old.researchEvidence(seen, work(15), s.id, { ok: true, version: 15, resultId: randomUUID() })
+    old.remember(seen, [input], 'LOCAL_UNCERTAIN_191', false, {
+      task: {
+        status: 'active',
+        initialRequest: input,
+        completed: 42,
+        lastSuccess: { plugin: s.id, version: 15 },
+      },
+    })
+    draw.messages.push(
+      { role: 'agent', text: 'LOCAL_UNCERTAIN_191' },
+      { role: 'tool', text: 'UNTRUSTED_BUBBLE_191' },
+    )
+    save()
+  }
   const files = [
     key,
     join(config, 'market', 'catalog.json'),
@@ -133,9 +185,12 @@ test('真实旧安装生成的合成库可升级、复核授权、原样回退�
   ]
   const hashes = files.map(hash)
   const before = snapshot(dbPath)
-  assert.equal(before.chats.length, 2)
+  assert.equal(before.chats.length, priorWindow ? 3 : 2)
   assert.equal(before.research_grants.length, 1)
-  assert.equal(before.contexts.length, 1)
+  if (priorWindow) {
+    assert.equal(before.window_turns.length, 3)
+    assert.equal(schemaVersion(dbPath), 19)
+  } else assert.equal(before.contexts.length, 1)
   const inspect = async (cli) => {
     const child = spawn(cli, ['web', '--no-open'], {
       cwd: home,
@@ -155,7 +210,7 @@ test('真实旧安装生成的合成库可升级、复核授权、原样回退�
       const post = async (path, payload) =>
         (await fetch(url + path, { method: 'POST', headers, body: JSON.stringify(payload) })).json()
       const library = await post('/api/library', { action: 'index' })
-      assert.equal(library.chats.length, 2)
+      assert.equal(library.chats.length, priorWindow ? 3 : 2)
       assert.equal(library.projects[0].id, projectId)
       assert.equal(library.preference.model, model)
       assert(
@@ -187,17 +242,59 @@ test('真实旧安装生成的合成库可升级、复核授权、原样回退�
   )
   assert.doesNotMatch(JSON.stringify(own), /LEGACY_PRIVATE|旧版聊天/)
   assert.equal(next.library({ action: 'space', op: 'list', study }).notes[0].id, note.id)
+  if (priorWindow) {
+    assert.equal(schemaVersion(dbPath), 20)
+    assert.deepEqual(next.library({ action: 'readChat', id: sketch }).messages, draw.messages)
+    const recover = (identity, state) =>
+      next.prepareContext({ ...draw, state, conversationId: sketch }, identity)
+    for (const st of [undefined, work(5), work(15)]) {
+      const restored = recover('upgrade-account', st)
+      assert.match(JSON.stringify(restored.pairs), /LEGACY_PLAN_191/)
+      assert.match(JSON.stringify(restored.pairs), /LEGACY_TASK_191/)
+      assert.doesNotMatch(
+        JSON.stringify(restored.pairs),
+        /UNTRUSTED_BUBBLE|LOCAL_UNCERTAIN|LEGACY_PRIVATE/,
+      )
+      assert.equal(restored.layers.task.completed, 42)
+      assert.equal(restored.layers.task.lastSuccess.validity, 'unavailable')
+    }
+    assert.deepEqual(recover('other-account').pairs, [])
+    assert.deepEqual(snapshot(dbPath), before)
+  }
   const backup = readdirSync(config).filter((f) => f.startsWith('library.before-0.19.'))
   assert.equal(backup.length, 1)
   assert.equal(statSync(join(config, backup[0])).mode & 0o077, 0)
   assert.deepEqual(files.map(hash), hashes)
+  if (priorWindow) assert.equal(schemaVersion(join(config, backup[0])), 19)
+  assert.deepEqual(snapshot(join(config, backup[0])), before)
   renameSync(dbPath, dbPath + '.upgraded')
   copyFileSync(join(config, backup[0]), dbPath)
   await inspect(previous)
   assert.deepEqual(snapshot(dbPath), before)
   assert.deepEqual(files.map(hash), hashes)
+  if (priorWindow) {
+    // Deliberately break one foreign key in the disposable, restored v19
+    // database. The v20 schema and version must roll back together.
+    const oldDb = new DatabaseSync(dbPath)
+    oldDb.exec('PRAGMA foreign_keys=OFF')
+    const id = randomUUID()
+    oldDb.prepare('INSERT INTO research_refs(note,base) VALUES(?,?)').run(note.id, id)
+    oldDb.close()
+    assert.throws(() => next.library({ action: 'index' }), /未解析的引用|回退迁移/)
+    assert.equal(schemaVersion(dbPath), 19)
+    const after = new DatabaseSync(dbPath)
+    assert(!after.prepare("SELECT 1 FROM sqlite_master WHERE name='window_runs'").get())
+    assert.equal(after.prepare('PRAGMA foreign_key_check').all().length, 1)
+    after.prepare('DELETE FROM research_refs WHERE note=? AND base=?').run(note.id, id)
+    after.close()
+    assert.deepEqual(snapshot(dbPath), before)
+    assert.deepEqual(files.map(hash), hashes)
+    t.diagnostic('v19 foreign key validation failure rolled back schema and user_version')
+  }
   t.diagnostic(
     JSON.stringify({
+      base,
+      priorWindow,
       tables: Object.keys(before).length,
       files: files.length,
       backup: backup.length,

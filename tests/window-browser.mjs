@@ -12,13 +12,16 @@ const usage = (p) => ({
   total_tokens: 2560 * p,
 })
 await run(async ({ page, btn, shot, models, submit, connect, send, wait, info, restart }) => {
-  const meter = page.locator('.window-meter')
+  const details = page.locator('.window-meter')
+  let meter = details
   const read = async (p) => {
     const progress = meter.getByRole('progressbar')
     await page.waitForFunction(
       (p) =>
         Number(
-          document.querySelector('.window-meter [role=progressbar]')?.getAttribute('aria-valuenow'),
+          document
+            .querySelector((p ? '.model-meter' : '.window-meter') + ' [role=progressbar]')
+            ?.getAttribute('aria-valuenow'),
         ) === p,
       p,
     )
@@ -33,6 +36,8 @@ await run(async ({ page, btn, shot, models, submit, connect, send, wait, info, r
   }
   await connect('OpenAI API')
   await read(0)
+  await details.locator('summary').click()
+  meter = details.locator('.model-meter')
   for (const p of [30, 31, 60, 61]) {
     await submit('仅核对第' + p + '项', [{ text: '确认 ' + p, usage: usage(p) }])
     await read(p)
@@ -50,10 +55,9 @@ await run(async ({ page, btn, shot, models, submit, connect, send, wait, info, r
       true,
     )
     await wait('hold')
-    await meter.getByText(/正在压缩|我在压缩/).waitFor()
+    await details.getByText(/正在压缩|我在压缩/).waitFor()
     await read(p)
     if (p === 96) {
-      await meter.locator('summary').click()
       await meter.getByText(/245,760.*256,000/).waitFor()
       await shot('02-compact-96')
       await page.emulateMedia({ reducedMotion: 'reduce' })
@@ -61,7 +65,6 @@ await run(async ({ page, btn, shot, models, submit, connect, send, wait, info, r
         await meter.locator('i').evaluate((e) => getComputedStyle(e, '::after').animationName),
         'none',
       )
-      await meter.locator('summary').click()
     }
     send({ release: true })
     await page.locator('.msg.agent').filter({ hasText: a }).last().waitFor()
@@ -74,6 +77,7 @@ await run(async ({ page, btn, shot, models, submit, connect, send, wait, info, r
         .count()) > 0,
     )
   }
+  await details.locator('summary').click()
   await btn('插件').click()
   await btn('Arrow Lab').click()
   await btn('安装').click()
@@ -89,6 +93,7 @@ await run(async ({ page, btn, shot, models, submit, connect, send, wait, info, r
   }
   const frame = page.frameLocator('iframe[title="Arrow Lab 工作台"]')
   const plans = ['好的，我打算先排版，然后在右方留白。', '按前面的思路执行。']
+  await details.locator('summary').click()
   await submit('窗口目标是整理两幅矢量图，不要保存。', [
     discover('arrows', 'add'),
     call('arrows', 'add', { from: [80, 220], to: [350, 440] }),

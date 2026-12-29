@@ -1,6 +1,7 @@
 //! The catalog is external. Installed manifests remain usable when it is absent.
 //! The GUI and jobs must present the exact activation that granted access.
 mod dispatch;
+pub(crate) mod drafts;
 use crate::integrity::digest;
 use crate::{
     ApiError,

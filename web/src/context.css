@@ -6,19 +6,19 @@
   min-width: 0;
   margin: 6px 5px 0;
 }
-.window-meter[data-tone='yellow'] {
+:is(.window-meter, .model-meter)[data-tone='yellow'] {
   --meter: #dca212;
 }
-.window-meter[data-tone='red'] {
+:is(.window-meter, .model-meter)[data-tone='red'] {
   --meter: #dd4141;
 }
 [data-theme='dark'] .window-meter {
   --meter: #57cb91;
 }
-[data-theme='dark'] .window-meter[data-tone='yellow'] {
+[data-theme='dark'] :is(.window-meter, .model-meter)[data-tone='yellow'] {
   --meter: #f2c84b;
 }
-[data-theme='dark'] .window-meter[data-tone='red'] {
+[data-theme='dark'] :is(.window-meter, .model-meter)[data-tone='red'] {
   --meter: #ff7979;
 }
 .window-meter summary {
@@ -53,7 +53,8 @@
   height: 100%;
   transition: width 0.24s ease-out;
 }
-.window-meter[data-risk] .window-track i::after {
+:is(.window-meter, .model-meter)[data-risk] > .window-track i::after,
+.window-meter[data-risk] > summary .window-track i::after {
   content: '';
   position: absolute;
   right: 0;
@@ -71,12 +72,41 @@
 .window-status {
   color: var(--subtle);
 }
-.window-meter > div {
+.window-details {
+  display: grid;
+  gap: 6px;
+  color: var(--subtle);
+  margin: 6px 0;
+  border-top: 1px solid var(--strong-line);
+  padding: 9px 2px;
+  max-height: min(33vh, 300px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  line-height: 1.5;
+}
+.window-details > div {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 13px;
-  color: var(--subtle);
-  margin-top: 3px;
+  align-items: center;
+  gap: 2px 9px;
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+}
+.window-details b {
+  color: var(--ink);
+  font-weight: 550;
+}
+.model-meter {
+  --meter: #15945c;
+}
+[data-theme='dark'] .model-meter {
+  --meter: #57cb91;
+}
+.model-meter strong {
+  color: var(--danger);
+}
+.window-status {
+  overflow-wrap: anywhere;
 }
 @keyframes window-pulse {
   0%,
@@ -91,7 +121,8 @@
   .window-track i {
     transition: none;
   }
-  .window-meter[data-risk] .window-track i::after {
+  .window-meter .model-meter[data-risk] > .window-track i::after,
+  .window-meter[data-risk] > summary .window-track i::after {
     animation: none;
   }
 }

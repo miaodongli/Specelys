@@ -6,6 +6,7 @@ import { library, prepareContext, persistOutput, projectFile } from './library.m
 import { models, Account } from './codex/index.mjs'
 import { PublicError } from './providers.mjs'
 import { randomUUID } from 'node:crypto'
+import { digest } from './research/records.mjs'
 import { takeReferences } from './permissions/resources.mjs'
 import { localBoard, workbenchScope } from './permissions/dispatch.mjs'
 import { fault } from './permissions/policy.mjs'
@@ -65,8 +66,14 @@ async function receive(m) {
               ? persistOutput(m.data)
               : library(
                   m.data,
-                  m.data?.action === 'research' || (m.data?.action === 'space' && m.data.provider)
+                  m.data?.action === 'research' ||
+                    m.data?.action === 'windowStatus' ||
+                    (m.data?.action === 'space' && m.data.provider)
                     ? await credentialId(m.data.provider)
+                    : undefined,
+                  m.data?.action === 'windowStatus'
+                    ? modelCapabilities(m.data.provider, m.data.model || models[m.data.provider])
+                        .contextWindow
                     : undefined,
                 )
         emit({ kind: m.kind, data })
@@ -98,6 +105,7 @@ async function receive(m) {
       // Never allow a browser to choose a runtime directory or inject model history.
       // Keys come from the local vault and stay out of the UI and chat records.
       const identity = await credentialId(m.provider)
+      const requestDigest = typeof m.text === 'string' ? digest(m.text.trim()) : undefined
       let references
       const scope = workbenchScope(m.projectId, m.state?.scope)
       if (scope && typeof m.text === 'string') {
@@ -109,6 +117,7 @@ async function receive(m) {
       }
       const capabilities = modelCapabilities(m.provider, m.model || models[m.provider])
       const ctx = prepareContext(m, identity, capabilities.contextWindow)
+      ctx.requestDigest = requestDigest
       if (scope) Object.assign(ctx, { references, host, scope, projectId: m.projectId || '' })
       // Only the local catalog can authorize a per-turn effort.
       Object.assign(ctx, capabilities)

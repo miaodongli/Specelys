@@ -1,5 +1,6 @@
 // Test service only. Loopback provider, production SPS launcher and package.
-import { observe } from './worker-observer.mjs'
+import { DatabaseSync } from 'node:sqlite'
+import { observe, coreProcesses, crashFixtureServer } from './worker-observer.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -40,6 +41,8 @@ mkdirSync(join(project, 'results'))
 writeFileSync(join(project, 'source.txt'), 'SPS FILE ' + randomUUID())
 const event = (obj) => console.log(JSON.stringify(obj))
 const queue = []
+let yesterday = false,
+  crashed = false
 let reviewDecision = 'allow'
 let observation,
   count = 0,
@@ -208,12 +211,22 @@ input.on('line', (line) => {
     queue.push(...message.queue)
     event({ type: 'queued' })
   }
-  if (message.restart) app?.kill('SIGTERM')
+  if (message.cores) event({ type: 'cores', ids: coreProcesses(app.pid) })
+  if (message.restart) {
+    yesterday = !!message.yesterday
+    if (message.crashServer) {
+      assert.equal(port, '0')
+      assert.equal(dirname(home), local)
+      assert.equal(realpathSync(home), home)
+      crashFixtureServer(app.pid, home, 'http://127.0.0.1:' + fixture.address().port)
+      crashed = true
+    } else app?.kill('SIGTERM')
+  }
   if (message.stop) stop()
   if (message.release) waiting?.()
 })
 input.once('close', stop)
-setTimeout(stop, 600000).unref()
+setTimeout(stop, process.argv.includes('--long-idle') ? 900000 : 600000).unref()
 do {
   app = spawn(entry, ['web', '--no-open'], {
     stdio: ['ignore', 'pipe', 'inherit'],
@@ -235,11 +248,28 @@ do {
     }
   }
   const [exit] = await ended
-  if (exit && !stopping) {
+  if (crashed) {
+    assert.equal(exit, 1)
+    crashed = false
+    event({ type: 'crashed' })
+  } else if (exit && !stopping) {
     event({ type: 'failure', error: 'SPS exited ' + exit })
     break
   }
   if (!stopping) {
+    if (yesterday) {
+      assert.equal(dirname(home), local)
+      assert.equal(realpathSync(home), home)
+      const db = new DatabaseSync(join(home, '.specelys/library.sqlite'))
+      try {
+        db.exec(
+          'BEGIN IMMEDIATE; UPDATE window_runs SET started=started-86400000,updated=updated-86400000; UPDATE chats SET updated=updated-86400000; COMMIT',
+        )
+      } finally {
+        db.close()
+      }
+      yesterday = false
+    }
     event({ type: 'closed' })
     await delay(180)
   }

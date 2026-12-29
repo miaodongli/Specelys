@@ -118,6 +118,7 @@ enum Retired {
 enum Slot {
     Idle(Box<Bridge>, Instant),
     Busy {
+        rejoin: Option<Rejoin>,
         control: mpsc::Sender<Control>,
         calls: HashMap<String, Arc<Value>>,
         // Dropping the sender cancels silently for an explicit close.
@@ -170,6 +171,7 @@ impl Lease {
         let (stop, stopped) = oneshot::channel();
         let (control, incoming) = mpsc::channel(16);
         let slot = Slot::Busy {
+            rejoin: None,
             control: control.clone(),
             calls: HashMap::new(),
             stop,
@@ -203,6 +205,15 @@ impl Lease {
 
     fn bind(&self, payload: &Value) -> Result<(), StatusCode> {
         let mut sessions = self.pool.lock().unwrap();
+        if let Some(chat) = payload["conversationId"]
+            .as_str()
+            .filter(|c| valid_session(c))
+            && sessions.iter().any(|(id, s)| {
+                id != &self.id && s.conversation == chat && matches!(s.slot, Slot::Busy { .. })
+            })
+        {
+            return Err(StatusCode::CONFLICT);
+        }
         let entry = sessions.get_mut(&self.id).ok_or(StatusCode::CONFLICT)?;
         if !matches!(&entry.slot,Slot::Busy {control,..} if control.same_channel(&self.control)) {
             return Err(StatusCode::CONFLICT);
@@ -343,6 +354,7 @@ pub fn routes() -> Router {
     });
     Router::new()
         .route("/api/agent", post(turn))
+        .route("/api/agent/resume", post(resume))
         .route("/api/agent/report", post(report))
         .route("/api/agent/steer", post(steer))
         .route("/api/agent/close", post(close))
@@ -485,6 +497,92 @@ async fn account(
     Ok(Json(public))
 }
 
+// A single tab may briefly rejoin an in-flight text stream. No operation,
+// permission card, artifact, or previous event buffer is replayed.
+struct Rejoin {
+    attempt: String,
+    client: mpsc::WeakSender<String>,
+    attach: oneshot::Sender<mpsc::Sender<String>>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Resume {
+    session: String,
+    conversation_id: String,
+    attempt: String,
+}
+async fn resume(State(pool): State<Pool>, Json(req): Json<Resume>) -> Result<Response, StatusCode> {
+    let mut sessions = pool.lock().unwrap();
+    let entry = sessions
+        .get_mut(&req.session)
+        .filter(|s| s.conversation == req.conversation_id)
+        .ok_or(StatusCode::GONE)?;
+    let Slot::Busy { rejoin, calls, .. } = &mut entry.slot else {
+        return Err(StatusCode::GONE);
+    };
+    let link = rejoin
+        .as_ref()
+        .filter(|r| r.attempt == req.attempt)
+        .ok_or(StatusCode::GONE)?;
+    if !calls.is_empty() || link.client.upgrade().is_some_and(|s| !s.is_closed()) {
+        return Err(StatusCode::CONFLICT);
+    }
+    let (tx, rx) = mpsc::channel(16);
+    rejoin
+        .take()
+        .ok_or(StatusCode::GONE)?
+        .attach
+        .send(tx)
+        .map_err(|_| StatusCode::GONE)?;
+    Ok(response_stream(rx))
+}
+fn response_stream(rx: mpsc::Receiver<String>) -> Response {
+    let body = Body::from_stream(stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|s| (Ok::<_, Infallible>(s), rx))
+    }));
+    (
+        [(header::CONTENT_TYPE, "application/x-ndjson; charset=utf-8")],
+        body,
+    )
+        .into_response()
+}
+
+async fn relay(
+    mut events: mpsc::Receiver<String>,
+    mut client: mpsc::Sender<String>,
+    attach: oneshot::Receiver<mpsc::Sender<String>>,
+) {
+    let mut attach = Some(attach);
+    let mut started = false;
+    let mut interactive = false;
+    loop {
+        tokio::select! {
+            biased;
+            _=client.closed()=>{
+                // Never wait out a lost approval, a file transfer, or a workspace preparation.
+                if !started||interactive {return}
+                let Some(link)=attach.take() else{return};
+                let Ok(Ok(next))=timeout(Duration::from_secs(8),link).await else{return};
+                client=next;
+            },
+            item=events.recv()=>{
+                let Some(line)=item else{return};
+                let Ok(message)=serde_json::from_str::<Value>(&line) else{return};
+                match message["kind"].as_str(){
+                    Some("context")=>started=true,
+                    Some("answer"|"error"|"delta"|"progress"|"summary"|"summaryDelta"|"commentary"|"workspace")=>{},
+                    _=>interactive=true,
+                }
+                if interactive&&attach.is_none(){
+                    let _=client.send(format!("{}\n",json!({"kind":"error","text":"工作台已重新加载，操作已中断。请先核对现场。"}))).await;
+                    return
+                }
+                if client.send(line).await.is_err() && interactive {return}
+            }
+        }
+    }
+}
+
 async fn turn(
     State(pool): State<Pool>,
     Json(mut payload): Json<Value>,
@@ -501,15 +599,32 @@ async fn turn(
     let lease = Lease::acquire(&pool, id, payload["provider"] == "codex")?;
     lease.bind(&payload)?;
     let (tx, rx) = mpsc::channel::<String>(16);
+    let tx = if let Some(attempt) = payload["attempt"].as_str().filter(|id| valid_session(id)) {
+        let (attach, incoming) = oneshot::channel();
+        let mut pool = pool.lock().unwrap();
+        let session = pool.get_mut(id).ok_or(StatusCode::CONFLICT)?;
+        let Slot::Busy {
+            rejoin, control, ..
+        } = &mut session.slot
+        else {
+            return Err(StatusCode::CONFLICT);
+        };
+        if !control.same_channel(&lease.control) {
+            return Err(StatusCode::CONFLICT);
+        }
+        *rejoin = Some(Rejoin {
+            attempt: attempt.to_owned(),
+            client: tx.downgrade(),
+            attach,
+        });
+        let (out, events) = mpsc::channel(4);
+        tokio::spawn(relay(events, tx, incoming));
+        out
+    } else {
+        tx
+    };
     tokio::spawn(stream_turn(lease, tx, payload));
-    let body = Body::from_stream(stream::unfold(rx, |mut rx| async move {
-        rx.recv().await.map(|s| (Ok::<_, Infallible>(s), rx))
-    }));
-    Ok((
-        [(header::CONTENT_TYPE, "application/x-ndjson; charset=utf-8")],
-        body,
-    )
-        .into_response())
+    Ok(response_stream(rx))
 }
 
 async fn stream_turn(mut lease: Lease, tx: mpsc::Sender<String>, payload: Value) {
@@ -638,6 +753,77 @@ mod tests {
 
     const A: &str = "b0025429-8dd6-4ccc-ba85-b2cb79051a71";
     const B: &str = "b0025429-8dd6-4ccc-ba85-b2cb79051a72";
+
+    #[tokio::test]
+    async fn one_active_lease_per_conversation_even_when_tabs_disagree() {
+        let pool: Pool = Default::default();
+        let owner = Lease::acquire(&pool, A, false).unwrap();
+        owner.bind(&json!({"conversationId":A})).unwrap();
+        let other = Lease::acquire(&pool, B, false).unwrap();
+        assert_eq!(
+            other.bind(&json!({"conversationId":A})),
+            Err(StatusCode::CONFLICT)
+        );
+        other.bind(&json!({"conversationId":B})).unwrap();
+        drop(owner);
+        other.bind(&json!({"conversationId":A})).unwrap();
+    }
+
+    #[tokio::test]
+    async fn text_stream_accepts_one_rejoin_but_never_routes_a_new_operation() {
+        let (events, source) = mpsc::channel(4);
+        let (out, mut page) = mpsc::channel(4);
+        let (attach, incoming) = oneshot::channel();
+        let worker = tokio::spawn(relay(source, out, incoming));
+        events
+            .send(json!({"kind":"context"}).to_string())
+            .await
+            .unwrap();
+        assert_eq!(event(&mut page).await["kind"], "context");
+        drop(page);
+        let (replacement, mut joined) = mpsc::channel(4);
+        attach.send(replacement).unwrap();
+        events
+            .send(json!({"kind":"delta","text":"same answer"}).to_string())
+            .await
+            .unwrap();
+        assert_eq!(event(&mut joined).await["text"], "same answer");
+        events
+            .send(json!({"kind":"call","id":A,"tool":"plugin_call"}).to_string())
+            .await
+            .unwrap();
+        let denied = event(&mut joined).await;
+        assert_eq!(denied["kind"], "error");
+        assert!(!denied.to_string().contains(A));
+        worker.await.unwrap();
+        assert!(events.is_closed());
+    }
+
+    #[tokio::test]
+    async fn detached_approval_or_preparation_terminates_without_grace_period() {
+        for kind in ["approval", "workspace", "call", "artifact"] {
+            let (events, source) = mpsc::channel(4);
+            let (out, mut page) = mpsc::channel(4);
+            let (attach, incoming) = oneshot::channel();
+            let worker = tokio::spawn(relay(source, out, incoming));
+            if kind != "workspace" {
+                events
+                    .send(json!({"kind":"context"}).to_string())
+                    .await
+                    .unwrap();
+                event(&mut page).await;
+            }
+            events.send(json!({"kind":kind}).to_string()).await.unwrap();
+            assert_eq!(event(&mut page).await["kind"], kind);
+            drop(page);
+            timeout(Duration::from_secs(1), worker)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(events.is_closed());
+            assert!(attach.is_closed());
+        }
+    }
 
     // This child never launches an agent or accesses the network or real credentials.
     // The turn counter and steering text exercise the bridge lifetime and routing.

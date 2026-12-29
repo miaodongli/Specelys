@@ -41,6 +41,7 @@ import { usePlugins, forProject, type Plugin } from './plugins'
 import { PluginIcon } from './PluginIcon'
 import { Workbench, Frames, Decision } from './Workbench'
 import { Desk, type DocumentLink } from './desk'
+import { inventory, type Copy } from './drafts'
 import { Dialog, Help } from './Panels'
 import { loadAppearance, subscribeAppearance } from './appearance'
 import { ModelPicker } from './ModelPicker'
@@ -342,7 +343,15 @@ function App() {
     report('')
     try {
       if (project) notebook.register(project)
-      if (!plugin && project) warnings.push(...(await desk.restore(project, latestPlugins.current)))
+      if (!plugin && project) {
+        const pending =
+          !live &&
+          (await inventory()).items.some((item) => item.versions[0].meta.scope.id === project.id)
+        if (pending) {
+          await desk.load(project, true)
+          warnings.push('这个项目有本机恢复草稿，请选择副本，或打开新的空白工程。')
+        } else warnings.push(...(await desk.restore(project, latestPlugins.current)))
+      }
       if (plugin) {
         if (!forProject(plugin, id)) return market(plugin.id)
         if (project && !live) await desk.load(project, true)
@@ -373,6 +382,59 @@ function App() {
       if (token === serial.current) desk.alert(fail(e, false))
     } finally {
       if (token === serial.current) setOpening(false)
+    }
+  }
+  async function recoverCopies(copies: Copy[], asNew = false, reload = false) {
+    if (!copies.length || locked || opening) return
+    const scope = copies[0].meta.scope
+    const project =
+      scope.kind === 'project' ? notebook.projects.find((p) => p.id === scope.id) : undefined
+    if (scope.kind === 'project' && !project) {
+      desk.alert('原项目不可用，恢复草稿已保留。')
+      return
+    }
+    const token = ++serial.current
+    notifyDesk('')
+    setOpening(true)
+    let opened = false
+    const warnings: string[] = []
+    try {
+      if (project) await desk.load(project, true)
+      let preferred
+      for (const copy of [...copies].sort((a, b) => a.meta.position - b.meta.position)) {
+        if (serial.current !== token) return
+        if (copy.meta.scope.id !== scope.id || copy.meta.scope.kind !== scope.kind) continue
+        const plugin = latestPlugins.current.find((p) => p.id === copy.meta.plugin)
+        if (!plugin || !forProject(plugin, project?.id) || plugin.digest !== copy.package) {
+          warnings.push('请在原插件中恢复，未打开的草稿仍保留。')
+          continue
+        }
+        try {
+          const slot = await desk.recover(copy, plugin, project, asNew)
+          if (copy.meta.selected) preferred = slot
+          opened = true
+          if (copy.meta.origin) warnings.push('已按副本恢复。请核对后另存，原文件未覆盖。')
+        } catch (e) {
+          warnings.push(fail(e, false))
+        }
+      }
+      if (token !== serial.current) return
+      if (opened) {
+        if (preferred) desk.select(preferred)
+        const id = project?.id || ''
+        if (!reload || thread.projectId !== id) activate(id)
+        setBenchProject(project)
+        expand(desk.pane(project).expanded)
+        navigate('work')
+      } else if (reload) {
+        showTools(false)
+        navigate('hub')
+      }
+    } catch (e) {
+      warnings.push(fail(e, false))
+    } finally {
+      setOpening(false)
+      if (warnings.length) desk.alert(warnings.join(' '))
     }
   }
   function moreTools() {
@@ -479,6 +541,67 @@ function App() {
   useEffect(() => {
     if (messages.length) route(conversationId)
   }, [conversationId, messages.length])
+  // Only a genuine reload of this tab can resume its previous workbench.
+  // Session storage holds opaque draft IDs, never documents or chat bindings.
+  const reloadDesk = useRef(true)
+  useEffect(() => {
+    if (locked || store.loading || initialRoute.current || switching.current || !reloadDesk.current)
+      return
+    reloadDesk.current = false
+    try {
+      const saved = JSON.parse(sessionStorage.getItem('sps/reload-workbench') || '[]')
+      sessionStorage.removeItem('sps/reload-workbench')
+      const nav = performance.getEntriesByType('navigation')[0] as
+        PerformanceNavigationTiming | undefined
+      if (nav?.type !== 'reload' || !Array.isArray(saved) || !saved.length) return
+      const token = serial.current
+      void inventory()
+        .then((index) => {
+          if (serial.current !== token) return
+          const entries = index.items.filter((row) =>
+            saved.some((k) => k.id === row.versions[0].meta.id),
+          )
+          const safe = entries
+            .filter((row) => {
+              const c = row.versions[0]
+              return (
+                !row.damaged &&
+                !c.meta.origin &&
+                saved.some((k) => k.id === c.meta.id && k.revision === c.revision) &&
+                latestPlugins.current.some(
+                  (p) => p.id === c.meta.plugin && p.generation === c.meta.generation,
+                )
+              )
+            })
+            .map((row) => row.versions[0])
+          if (entries.length && safe.length !== entries.length) {
+            showTools(false)
+            navigate('hub')
+            desk.alert('工作台有待核对的恢复副本，请选择要打开的版本。')
+          } else if (safe.length) void recoverCopies(safe, false, true)
+        })
+        .catch(() => desk.alert('读取草稿失败，请在工作台首页检查。'))
+    } catch {
+      /* Manual recovery in the hub also works without tab storage. */
+    }
+  }, [locked, store.loading, conversationId, store.plugins])
+  useEffect(() => {
+    if (!reloadDesk.current && !locked && !opening) {
+      const slots = work ? desk.visible(benchProject) : []
+      for (const slot of slots) slot.draft?.touch()
+      try {
+        const handles = slots.flatMap((s) =>
+          s.draft?.current
+            ? [{ id: s.draft.current.meta.id, revision: s.draft.current.revision }]
+            : [],
+        )
+        if (handles.length) sessionStorage.setItem('sps/reload-workbench', JSON.stringify(handles))
+        else sessionStorage.removeItem('sps/reload-workbench')
+      } catch {
+        /* Best effort for automatic tab restoration. */
+      }
+    }
+  })
   function fail(e: unknown, aborted: boolean) {
     return aborted
       ? '本次操作已停止。'
@@ -488,22 +611,38 @@ function App() {
           ? e.message
           : '请求失败，请重试。'
   }
+  const leaving = useRef(false)
   useEffect(() => {
     const esc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') fullscreen(false)
     }
     function leave() {
+      leaving.current = true
       for (const run of tasks.current.values()) {
+        if (
+          run.request &&
+          run.attempt &&
+          !run.running &&
+          !run.approvals.size &&
+          !run.locks.size &&
+          !run.preparing
+        )
+          continue
         run.cancel()
         run.disconnect()
       }
     }
+    function returned() {
+      leaving.current = false
+    }
+    window.addEventListener('pageshow', returned)
     document.addEventListener('keydown', esc)
     window.addEventListener('pagehide', leave)
     return () => {
       leave()
       document.removeEventListener('keydown', esc)
       window.removeEventListener('pagehide', leave)
+      window.removeEventListener('pageshow', returned)
     }
   }, [])
   function bottom() {
@@ -576,10 +715,52 @@ function App() {
     if (!task.request && task.queued.length && settings && !locked && !switching.current)
       void submit(task.queued.shift())
   }, [task, locked, !!settings])
-  async function submit(pending?: string, continuation = false) {
+  // Only opaque handles live in this tab. A reconnect has no prompt or execution authority.
+  const streamKey = 'sps-running/' + conversationId
+  useEffect(() => {
+    if (!settings || notebook.loading || task.request || !messages.length || switching.current)
+      return
+    let saved
+    try {
+      saved = JSON.parse(sessionStorage.getItem(streamKey) || 'null')
+    } catch {
+      return
+    }
+    if (!saved?.attempt || !saved.session) return
+    const index = messages
+      .map((m) => (m.role === 'you' ? m.attempt : undefined))
+      .lastIndexOf(saved.attempt)
+    if (
+      messages[index]?.attempt !== saved.attempt ||
+      messages
+        .slice(index + 1)
+        .some((m) => m.role === 'agent' || m.role === 'error' || m.role === 'boundary')
+    ) {
+      sessionStorage.removeItem(streamKey)
+      return
+    }
+    void submit(undefined, false, saved)
+  }, [
+    task,
+    settings?.provider,
+    settings?.model,
+    notebook.loading,
+    messages.length,
+    streamKey,
+    locked,
+  ])
+  async function submit(
+    pending?: string,
+    continuation = false,
+    reconnect?: { attempt: string; session: string },
+  ) {
     const foreground = notebook.isCurrent
     const query = (pending || task.draft).trim()
-    if (!query || task.supplement || (!continuation && (switching.current || notebook.loading)))
+    if (
+      (!query && !reconnect) ||
+      task.supplement ||
+      (!continuation && (switching.current || notebook.loading))
+    )
       return
     if (foreground()) follow.current = true
     if (task.request) {
@@ -606,20 +787,27 @@ function App() {
     if (!continuation) notebook.hold()
     if (task.idle && Date.now() >= task.idle.expires) task.disconnect()
     else task.clearTimer()
+    if (reconnect) task.session = reconnect.session
     task.session ??= crypto.randomUUID()
+    const attempt = reconnect?.attempt ?? crypto.randomUUID()
+    task.usage = undefined
     const ctrl = (task.request = new AbortController())
     task.error = ''
     task.completed = false
-    if (!pending) task.draft = ''
+    if (!pending && !reconnect) task.draft = ''
     if (foreground()) selectTab('chat')
     task.progress = lastThinking.current = nextThinking(lastThinking.current)
     task.inUse.clear()
     if (work && active) task.inUse.add(active.plugin.id)
     refresh()
     const observed = new Map<string, string>()
+    let pluginRequested = false
     const handle = async (call: Call): Promise<Receipt> => {
       const p = call.args.plugin
-      if (p && call.tool === 'plugin_call') task.inUse.add(p)
+      if (call.tool === 'plugin_call') {
+        pluginRequested = true
+        if (p) task.inUse.add(p)
+      }
       const label = call.tool === 'plugin_discover' ? '查询插件' : p + ' · ' + call.args.operation
       record(label)
       task.running++
@@ -640,12 +828,12 @@ function App() {
     }
     let success = false
     try {
-      if (!continuation && notebook.different)
+      if (!reconnect && !continuation && notebook.different)
         await msg(
           { role: 'boundary', text: '切换至 ' + (settings.model || 'ChatGPT') + ' · 继续当前对话' },
           settings,
         )
-      if (!(await msg({ role: 'you', text: query }, settings))) {
+      if (!reconnect && !(await msg({ role: 'you', text: query, attempt }, settings))) {
         task.disconnect()
         type(query)
         report('无法保存本机记录，本条指令未发送。')
@@ -667,8 +855,23 @@ function App() {
         if (link.retire.length) retireTasks(link.retire.filter((id) => id !== conversationId))
         ctrl.signal.throwIfAborted()
       }
+      if (!reconnect) {
+        try {
+          sessionStorage.setItem(streamKey, JSON.stringify({ session: task.session, attempt }))
+          task.attempt = attempt
+        } catch {
+          /* Without tab storage a lost response must be reconciled locally. */
+        }
+      } else task.progress = '正在接回本轮回复…'
       const answer = await ask(
-        { ...settings, projectId, conversationId, studyTarget: editing },
+        {
+          ...settings,
+          projectId,
+          conversationId,
+          studyTarget: editing,
+          attempt,
+          resume: !!reconnect,
+        },
         query,
         task.session,
         state(),
@@ -757,12 +960,32 @@ function App() {
           timer: window.setTimeout(() => task.disconnect(), idleMs),
         }
     } catch (e) {
-      task.disconnect()
-      await msg({ role: 'error', text: fail(e, ctrl.signal.aborted) })
-      if (!ctrl.signal.aborted) type((old) => old || query)
+      // A navigation can abort fetch before pagehide. Let the old document
+      // retire before posting a close/error that would kill its own rejoin.
+      if (!ctrl.signal.aborted && task.attempt && !leaving.current)
+        await new Promise((resolve) => window.setTimeout(resolve, 300))
+      if (leaving.current) return
+      if (!reconnect) task.disconnect()
+      else task.session = undefined
+      const problem = task.compactCancelled ? phaseMessage.cancelled : fail(e, ctrl.signal.aborted)
+      await msg({
+        role: 'error',
+        text: pluginRequested
+          ? problem + ' 已发出工作台操作，请先核对现场，避免重复执行。'
+          : problem,
+      })
+      if (!ctrl.signal.aborted && !reconnect && !pluginRequested) type((old) => old || query)
     } finally {
+      if (!leaving.current) {
+        try {
+          sessionStorage.removeItem(streamKey)
+        } catch {
+          /* Tab storage may be disabled. */
+        }
+      }
       task.finish()
-      const next = success && !ctrl.signal.aborted ? task.queued.shift() : undefined
+      const next =
+        success && !ctrl.signal.aborted && !leaving.current ? task.queued.shift() : undefined
       if (next) void submit(next, true)
       else {
         // Do not accidentally retry failed queued work on returning to a chat.
@@ -770,7 +993,7 @@ function App() {
           task.draft = [task.draft, ...task.queued].filter(Boolean).join('\n')
           task.queued = []
         }
-        if (!foreground() || !success) task.disconnect()
+        if ((!foreground() || !success) && !leaving.current) task.disconnect()
         notebook.release()
       }
       refresh()
@@ -938,7 +1161,14 @@ function App() {
           )}
         </div>
       </div>
-      <ContextMeter key={conversationId} value={task.usage} hasHistory={!!messages.length} />
+      <ContextMeter
+        key={conversationId}
+        value={task.usage}
+        chat={thread}
+        revision={researchVersion}
+        state={state()}
+        busy={!!busy}
+      />
     </>
   )
   const prompts = useMemo(() => promptIndices(messages), [messages])
@@ -1237,6 +1467,7 @@ function App() {
           </Suspense>
         ) : page === 'hub' ? (
           <Workbench
+            recover={(copies, asNew) => void recoverCopies(copies, asNew)}
             plugins={store.plugins}
             projects={notebook.projects}
             tools={tools}

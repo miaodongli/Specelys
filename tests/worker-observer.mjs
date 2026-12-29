@@ -9,6 +9,20 @@ function safe(read, alt = '') {
     return alt
   }
 }
+
+// Read only descendants of this synthetic launch. The start tick also
+// distinguishes a reused PID. No application-wide process inventory.
+export function coreProcesses(launcher) {
+  const queue = [launcher],
+    result = []
+  for (const pid of queue) {
+    queue.push(...children(pid))
+    if (!/^codex(?:-app-serve[r]?)?$/.test(read('/proc/' + pid + '/comm').trim())) continue
+    const start = read('/proc/' + pid + '/stat').split(' ')[21]
+    if (start) result.push(pid + '@' + start)
+  }
+  return result
+}
 const list = (dir) => safe(() => readdirSync(dir), [])
 const read = (dir) => safe(() => readFileSync(dir, 'utf8'))
 function children(pid) {
@@ -70,4 +84,23 @@ export function observe(launcher, home) {
       })),
     }
   }
+}
+
+// Only a child of this very fixture with the dedicated synthetic HOME and
+// loopback endpoint is eligible. Never target an instance found by port.
+export function crashFixtureServer(launcher, home, endpoint) {
+  const candidates = children(launcher).filter(
+    (p) => read('/proc/' + p + '/comm').trim() === 'sps-server',
+  )
+  if (candidates.length !== 1) throw Error('未找到唯一的隔离测试服务')
+  const pid = candidates[0]
+  const env = read('/proc/' + pid + '/environ').split('\0')
+  if (
+    !env.includes('HOME=' + home) ||
+    !env.includes('SPS_TEST_RESPONSES_URL=' + endpoint) ||
+    !env.includes('SPS_PORT=0') ||
+    !children(launcher).includes(pid)
+  )
+    throw Error('隔离测试服务身份不符')
+  process.kill(Number(pid), 'SIGKILL')
 }

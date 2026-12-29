@@ -50,9 +50,9 @@ struct Request {
     actor: Option<String>,
     ticket: Option<String>,
 }
-#[derive(Deserialize, serde::Serialize)]
+#[derive(Deserialize, serde::Serialize, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
-enum Scope {
+pub(crate) enum Scope {
     Project { id: String },
     Standalone { id: String },
 }

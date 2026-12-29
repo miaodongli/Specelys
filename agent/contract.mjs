@@ -144,7 +144,8 @@ export function context(state) {
       if (!validPlugin(p?.id) || !short(p.name, 160)) continue
       const row = { id: p.id, name: safeDescription(p.name) || p.id }
       if (short(p.description, 640)) row.description = safeDescription(p.description)
-      if (/^已打开(?:，未保存)? · 版本 [0-9]{1,12}$/.test(p.current)) row.current = p.current
+      if (/^已打开(?:，恢复副本)?(?:，未保存)? · 版本 [0-9]{1,12}$/.test(p.current))
+        row.current = p.current
       plugins.push(row)
       if (plugins.length === 64) break
     }
