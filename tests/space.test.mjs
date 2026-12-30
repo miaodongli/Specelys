@@ -1,4 +1,5 @@
 import { test } from 'node:test'
+import manifest from '../package.json' with { type:'json' }
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
@@ -120,7 +121,7 @@ test('0.18 合成旧库升级保留授权和逐行内容，快照可独立回退
   assert.deepEqual(upgraded.prepare('PRAGMA foreign_key_check').all(), [])
   assert.deepEqual(snapshot(upgraded), before)
   upgraded.close()
-  const backups = readdirSync(root).filter((n) => n.startsWith('library.before-0.19.'))
+  const backups = readdirSync(root).filter((n) => n.startsWith('library.before-'+manifest.version+'.'))
   assert.equal(backups.length, 1)
   const backup = join(root, backups[0])
   assert.equal(statSync(backup).mode & 0o077, 0)

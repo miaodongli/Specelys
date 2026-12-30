@@ -46,10 +46,22 @@ jobs:
           unshare -Urn true
       - name: Verify pinned native runtime
         run: npm run prepare:runtime
-      - name: Compile native components and package
-        run: |
-          npm run build:backend
-          npm run pack:platform
+      - name: Compile native components
+        run: npm run build:backend
+      - name: Independent test worker
+        run: rustc --edition=2024 tests/native/worker.rs -o bin/worker-test
+      - name: Portable test components
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: probe-${{ matrix.target }}
+          path: |
+            bin/worker-test*
+            bin/sps-server*
+            bin/sps-native.node
+          if-no-files-found: error
+          retention-days: 1
+      - name: Package verified native components
+        run: npm run pack:platform
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: runtime-${{ matrix.target }}

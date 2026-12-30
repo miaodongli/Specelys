@@ -19,6 +19,7 @@ import {
 } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { sandbox } from './isolation-fixture.mjs'
+import manifest from '../package.json' with { type:'json' }
 const previous = process.env.SPS_OLD_CLI
 const candidate = process.env.SPS_CLI
 const base = execFileSync(previous, ['--version'], { encoding: 'utf8' }).trim()
@@ -80,7 +81,7 @@ const snapshot = (path) => {
 test('真实旧安装生成的合成库可升级、复核授权、原样回退，安装范围和连接不变', async (t) => {
   assert(previous && candidate)
   assert.match(base, /^0\.(?:18|19)\.0/)
-  assert.match(execFileSync(candidate, ['--version'], { encoding: 'utf8' }), /^0\.19\.[012](?:-|$)/)
+  assert.equal(execFileSync(candidate, ['--version'], { encoding: 'utf8' }).trim(),manifest.version)
   process.env.SPS_CLI = previous
   const s = await sandbox(t, { absent: true })
   const home = s.home,
@@ -261,7 +262,7 @@ test('真实旧安装生成的合成库可升级、复核授权、原样回退�
     assert.deepEqual(recover('other-account').pairs, [])
     assert.deepEqual(snapshot(dbPath), before)
   }
-  const backup = readdirSync(config).filter((f) => f.startsWith('library.before-0.19.'))
+  const backup = readdirSync(config).filter((f) => f.startsWith('library.before-'+manifest.version+'.'))
   assert.equal(backup.length, 1)
   assert.equal(statSync(join(config, backup[0])).mode & 0o077, 0)
   assert.deepEqual(files.map(hash), hashes)

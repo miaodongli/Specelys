@@ -13,14 +13,27 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT},
-    Security::{Authorization::*, Isolation::DeriveAppContainerSidFromAppContainerName, *},
+    Security::{
+        Authorization::*,
+        Isolation::{CreateAppContainerProfile, DeleteAppContainerProfile},
+        *,
+    },
     System::{JobObjects::*, Threading::*},
 };
 
+struct Profile(Vec<u16>);
+impl Drop for Profile {
+    fn drop(&mut self) {
+        // SAFETY: this is an ephemeral profile allocated by this process only.
+        unsafe {
+            DeleteAppContainerProfile(self.0.as_ptr());
+        }
+    }
+}
 struct ContainerSid(PSID);
 impl Drop for ContainerSid {
     fn drop(&mut self) {
-        // SAFETY: DeriveAppContainerSidFromAppContainerName transfers ownership.
+        // SAFETY: CreateAppContainerProfile transfers ownership.
         unsafe {
             FreeSid(self.0);
         }
@@ -119,6 +132,7 @@ impl Drop for Attributes {
 pub struct Process {
     process: OwnedHandle,
     job: OwnedHandle,
+    _profile: Profile,
 }
 pub fn start(plugin: &Path, work: &Path) -> io::Result<Process> {
     let name = win::wide(format!(
@@ -127,12 +141,20 @@ pub fn start(plugin: &Path, work: &Path) -> io::Result<Process> {
     ));
     let mut sid = null_mut();
     // SAFETY: UTF-16 strings, buffers and descriptors live through CreateProcessW.
-    // No handles are inherited. No persistent profile or loopback exemption is created.
+    // Never reuse an existing profile or create any network or loopback exemption.
     unsafe {
-        let hr = DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &mut sid);
+        let hr = CreateAppContainerProfile(
+            name.as_ptr(),
+            name.as_ptr(),
+            name.as_ptr(),
+            null(),
+            0,
+            &mut sid,
+        );
         if hr < 0 {
             return Err(io::Error::from_raw_os_error(hr));
         }
+        let profile = Profile(name);
         let sid = ContainerSid(sid);
         let text = win::sid_text(sid.0)?;
         grant(plugin, &text, false)
@@ -201,6 +223,7 @@ pub fn start(plugin: &Path, work: &Path) -> io::Result<Process> {
         Ok(Process {
             process: OwnedHandle::from_raw_handle(result.hProcess),
             job,
+            _profile: profile,
         })
     }
 }
