@@ -57,7 +57,7 @@ jobs:
         include:
           - {os: ubuntu-22.04, target: linux-x64}
           - {os: windows-2025, target: win32-x64}
-          - {os: macos-26, target: darwin-arm64}
+          - {os: xcode-27, target: darwin-arm64}
     runs-on: ${{ matrix.os }}
     name: Public npm install ${{ matrix.target }}
     timeout-minutes: 30
