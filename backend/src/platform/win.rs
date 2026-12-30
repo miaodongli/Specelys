@@ -131,25 +131,50 @@ pub fn plain(path: &Path) -> io::Result<fs::Metadata> {
     Ok(m)
 }
 pub fn require_private(path: &Path) -> io::Result<()> {
-    plain(path)?;
+    if plain(path)?.is_file() {
+        return private_file(path, false);
+    }
+    verify_acl(AccessTarget::Path(path))
+}
+
+enum AccessTarget<'a> {
+    Path(&'a Path),
+    File(&'a File),
+}
+
+fn verify_acl(target: AccessTarget<'_>) -> io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
     let user = current_sid()?;
     let mut sd = null_mut();
     let mut acl = null_mut();
     let mut owner = null_mut();
     let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
-    // SAFETY: the security descriptor owns ACL, owner and ACE buffers. Unrecognized
-    // ACE types are refused before interpreting ACCESS_ALLOWED_ACE fields.
+    // SAFETY: the file handle and UTF-16 buffer outlive the respective call.
+    // The returned descriptor owns the ACL, the SID and the ACE buffers.
     unsafe {
-        status(GetNamedSecurityInfoW(
-            wide(path).as_ptr(),
-            SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION | OWNER_SECURITY_INFORMATION,
-            &mut owner,
-            null_mut(),
-            &mut acl,
-            null_mut(),
-            &mut sd,
-        ))?;
+        let flags = DACL_SECURITY_INFORMATION | OWNER_SECURITY_INFORMATION;
+        status(match target {
+            AccessTarget::Path(path) => GetNamedSecurityInfoW(
+                wide(path).as_ptr(),
+                SE_FILE_OBJECT,
+                flags,
+                &mut owner,
+                null_mut(),
+                &mut acl,
+                null_mut(),
+                &mut sd,
+            ),
+            AccessTarget::File(file) => GetSecurityInfo(
+                file.as_raw_handle(),
+                SE_FILE_OBJECT,
+                flags,
+                &mut owner,
+                null_mut(),
+                &mut acl,
+                null_mut(),
+                &mut sd,
+            ),
+        })?;
         let _free = Local(sd);
         if acl.is_null()
             || owner.is_null()
@@ -193,4 +218,33 @@ pub fn verify_file(file: &File) -> io::Result<()> {
         return Err(io::ErrorKind::InvalidData.into());
     }
     Ok(())
+}
+
+// SQLite deletes rollback journals as part of commit. Verify type, link count,
+// reparse status and DACL on one open file without blocking writers or deletes.
+// Only an absent optional sidecar may be skipped. A pending delete may briefly
+// reject an open or report zero links, so retry the check, never a transaction.
+pub fn private_file(path: &Path, optional: bool) -> io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, READ_CONTROL,
+    };
+    for attempt in 0..=6 {
+        let opened = fs::OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES | READ_CONTROL)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path);
+        let result = match opened {
+            Err(e) if optional && e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => Err(e),
+            Ok(file) => verify_file(&file).and_then(|()| verify_acl(AccessTarget::File(&file))),
+        };
+        if result.is_ok() || !optional || attempt == 6 {
+            return result;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    unreachable!()
 }

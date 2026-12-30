@@ -44,6 +44,18 @@ pub fn ensure_private(path: String, create: bool) -> napi::Result<()> {
     win::require_private(dir).map_err(error)
 }
 #[napi]
+pub fn verify_database(path: String) -> napi::Result<()> {
+    let file = Path::new(&path);
+    if file.file_name().and_then(|v| v.to_str()) != Some("library.sqlite") {
+        return Err(error(io::ErrorKind::InvalidInput.into()));
+    }
+    win::private_file(file, false).map_err(error)?;
+    for suffix in ["-journal", "-wal", "-shm"] {
+        win::private_file(Path::new(&format!("{path}{suffix}")), true).map_err(error)?;
+    }
+    Ok(())
+}
+#[napi]
 pub fn pin(path: String, directory: bool) -> napi::Result<Lease> {
     let path = Path::new(&path);
     let meta = win::plain(path).map_err(error)?;

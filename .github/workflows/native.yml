@@ -70,6 +70,7 @@ jobs:
           npm run build:web
           node tests/native/smoke.mjs bin/sps.mjs
           node tests/native/thread.mjs .
+          node tests/native/database.mjs .
       - name: Node regression (real Linux Core)
         if: runner.os == 'Linux'
         env:
@@ -147,6 +148,7 @@ jobs:
             tests/platform/npm-loopback.mjs
             tests/native/acceptance.mjs
             tests/native/storage.mjs
+            tests/native/database.mjs
             tests/native/ci-keychain.sh
             tests/compact-recovery-browser.mjs
             tests/browser-acceptance.mjs

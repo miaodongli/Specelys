@@ -120,6 +120,9 @@ await run(
     ])
     assert.equal(JSON.parse(models[1].receipt).saved, true)
     await body.getByText('下一步设置对照。').waitFor()
+    await space.getByText('修订 3 · SPS', { exact: true }).waitFor()
+    assert.equal(await space.getByText(/正在查看较早的修订/).count(), 0)
+    await page.locator('.agent-target').filter({ hasText: '方法和复核' }).waitFor()
     for (const event of models) {
       const request = readFileSync(join(local(info.home), 'request-' + event.n + '.json'), 'utf8')
       assert.doesNotMatch(request, /PRIVATE_PAGE|source\.txt|待复核的假设|方法和复核|薄膜稳定性/)

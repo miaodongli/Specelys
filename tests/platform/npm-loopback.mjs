@@ -375,6 +375,9 @@ async function run() {
     console.log(
       await collect(spawnTest(process.execPath, [join(tests, 'native/storage.mjs'), moduleRoot])),
     )
+    console.log(
+      await collect(spawnTest(process.execPath, [join(tests, 'native/database.mjs'), moduleRoot])),
+    )
     const marker = join(dir, '.specelys', 'preserve.dat')
     writeFileSync(marker, 'local-only')
     const dbPath = join(dir, '.specelys', 'library.sqlite')

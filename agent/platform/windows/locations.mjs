@@ -34,12 +34,13 @@ export function privateDatabase() {
       if (e.code !== 'EEXIST') throw e
     }
   }
-  for (const suffix of ['', '-journal', '-wal', '-shm']) {
-    const p = file + suffix
-    const info = lstatSync(p, { throwIfNoEntry: false })
-    if (!info) continue
-    if (!info.isFile() || info.nlink !== 1 || !noLinks(p)) bad()
-    native.ensurePrivate(p, false)
+  if (!noLinks(file)) bad()
+  // Do not resolve a transient journal by name between multiple checks.
+  // The native verifier inspects each sidecar via a single share-delete handle.
+  try {
+    native.verifyDatabase(file)
+  } catch {
+    throw new PublicError('无法核验本机记录库或其日志文件的权限，请检查本机数据目录。')
   }
   return file
 }
