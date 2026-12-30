@@ -135,8 +135,9 @@ pub fn start(plugin: &Path, work: &Path) -> io::Result<Process> {
         }
         let sid = ContainerSid(sid);
         let text = win::sid_text(sid.0)?;
-        grant(plugin, &text, false)?;
-        grant(work, &text, true)?;
+        grant(plugin, &text, false)
+            .map_err(|e| io::Error::other(format!("read-only DACL: {e}")))?;
+        grant(work, &text, true).map_err(|e| io::Error::other(format!("workspace DACL: {e}")))?;
         let handle = CreateJobObjectW(null(), null());
         if handle.is_null() {
             return Err(io::Error::last_os_error());
@@ -160,11 +161,17 @@ pub fn start(plugin: &Path, work: &Path) -> io::Result<Process> {
         };
         let opt_out = 1u32;
         let mut attributes = Attributes::new()?;
-        attributes.add(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &security)?;
-        attributes.add(PROC_THREAD_ATTRIBUTE_JOB_LIST, &handle)?;
+        attributes
+            .add(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &security)
+            .map_err(|e| io::Error::other(format!("AppContainer attributes: {e}")))?;
+        attributes
+            .add(PROC_THREAD_ATTRIBUTE_JOB_LIST, &handle)
+            .map_err(|e| io::Error::other(format!("job list: {e}")))?;
         // PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY: opt out
         // of the broad default ALL APPLICATION PACKAGES ACL.
-        attributes.add(0x0002000f, &opt_out)?;
+        attributes
+            .add(0x0002000f, &opt_out)
+            .map_err(|e| io::Error::other(format!("LPAC: {e}")))?;
         let mut startup = STARTUPINFOEXW::default();
         startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
         startup.lpAttributeList = attributes.as_ptr();
@@ -188,7 +195,8 @@ pub fn start(plugin: &Path, work: &Path) -> io::Result<Process> {
             win::wide(work).as_ptr(),
             &startup.StartupInfo,
             &mut result,
-        ))?;
+        ))
+        .map_err(|e| io::Error::other(format!("AppContainer launch: {e}")))?;
         drop(OwnedHandle::from_raw_handle(result.hThread));
         Ok(Process {
             process: OwnedHandle::from_raw_handle(result.hProcess),

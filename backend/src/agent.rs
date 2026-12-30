@@ -829,11 +829,15 @@ mod tests {
     // The turn counter and steering text exercise the bridge lifetime and routing.
     fn fixture(pool: &Pool, id: &str, chatgpt: bool) {
         let mut cmd = tokio::process::Command::new("node");
-        cmd.env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .args([
-                "-e",
-                r#"
+        cmd.env_clear();
+        for key in ["PATH", "SystemRoot", "WINDIR", "TMP", "TEMP"] {
+            if let Some(v) = std::env::var_os(key) {
+                cmd.env(key, v);
+            }
+        }
+        cmd.args([
+            "-e",
+            r#"
 const send = value => console.log(JSON.stringify(value))
 let turn = 0, label, text
 require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
@@ -864,7 +868,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
   }
 })
 "#,
-            ]);
+        ]);
         let mut lease = Lease::acquire(pool, id, chatgpt).unwrap();
         lease.bridge = Some(Box::new(Bridge::connect(
             BridgeProcess::spawn(cmd).unwrap(),
