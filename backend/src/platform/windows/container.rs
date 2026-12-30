@@ -12,7 +12,7 @@ use std::{
     ptr::{null, null_mut},
 };
 use windows_sys::Win32::{
-    Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT},
+    Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT},
     Security::{
         Authorization::*,
         Isolation::{CreateAppContainerProfile, DeleteAppContainerProfile},
@@ -89,19 +89,19 @@ impl Attributes {
     fn as_ptr(&mut self) -> LPPROC_THREAD_ATTRIBUTE_LIST {
         self.0.as_mut_ptr().cast()
     }
-    fn new() -> io::Result<Self> {
+    fn new(count: u32) -> io::Result<Self> {
         let mut bytes = 0;
         // SAFETY: the first call requests required capacity only. The second
         // initializes word-aligned memory whose address is stable until Drop.
         unsafe {
-            InitializeProcThreadAttributeList(null_mut(), 3, 0, &mut bytes);
+            InitializeProcThreadAttributeList(null_mut(), count, 0, &mut bytes);
             if bytes == 0 {
                 return Err(io::Error::last_os_error());
             }
             let mut buffer = vec![0usize; bytes.div_ceil(size_of::<usize>())];
             win::check(InitializeProcThreadAttributeList(
                 buffer.as_mut_ptr().cast(),
-                3,
+                count,
                 0,
                 &mut bytes,
             ))?;
@@ -135,6 +135,34 @@ pub struct Process {
     _profile: Profile,
 }
 pub fn start(plugin: &Path, work: &Path) -> io::Result<Process> {
+    launch(Some(plugin), work, None)
+}
+fn check_projected_tree(work: &Path) -> io::Result<()> {
+    let mut dirs = vec![work.to_owned()];
+    while let Some(dir) = dirs.pop() {
+        if !win::plain(&dir)?.is_dir() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        for child in std::fs::read_dir(dir)? {
+            let path = child?.path();
+            if win::plain(&path)?.is_dir() {
+                dirs.push(path);
+            } else {
+                files::checked(&path)?;
+            }
+        }
+    }
+    Ok(())
+}
+pub fn command(work: &Path, cmd: &str, out: &std::fs::File) -> io::Result<Process> {
+    check_projected_tree(work)?;
+    launch(None, work, Some((cmd, out)))
+}
+fn launch(
+    plugin: Option<&Path>,
+    work: &Path,
+    shell: Option<(&str, &std::fs::File)>,
+) -> io::Result<Process> {
     let name = win::wide(format!(
         "Specelys.Task.{:032x}",
         u128::from_le_bytes(files::nonce()?)
@@ -157,8 +185,10 @@ pub fn start(plugin: &Path, work: &Path) -> io::Result<Process> {
         let profile = Profile(name);
         let sid = ContainerSid(sid);
         let text = win::sid_text(sid.0)?;
-        grant(plugin, &text, false)
-            .map_err(|e| io::Error::other(format!("read-only DACL: {e}")))?;
+        if let Some(dir) = plugin {
+            grant(dir, &text, false)
+                .map_err(|e| io::Error::other(format!("read-only DACL: {e}")))?;
+        }
         grant(work, &text, true).map_err(|e| io::Error::other(format!("workspace DACL: {e}")))?;
         let handle = CreateJobObjectW(null(), null());
         if handle.is_null() {
@@ -182,7 +212,7 @@ pub fn start(plugin: &Path, work: &Path) -> io::Result<Process> {
             Reserved: 0,
         };
         let opt_out = 1u32;
-        let mut attributes = Attributes::new()?;
+        let mut attributes = Attributes::new(if shell.is_some() { 4 } else { 3 })?;
         attributes
             .add(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &security)
             .map_err(|e| io::Error::other(format!("AppContainer attributes: {e}")))?;
@@ -198,8 +228,29 @@ pub fn start(plugin: &Path, work: &Path) -> io::Result<Process> {
         startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
         startup.lpAttributeList = attributes.as_ptr();
         let mut result = PROCESS_INFORMATION::default();
-        let executable = plugin.join("run.exe");
         let system = win::system_root()?;
+        let executable = match plugin {
+            Some(p) => p.join("run.exe"),
+            None => system.join("System32").join("cmd.exe"),
+        };
+        let io;
+        let inherited;
+        if let Some((_, out)) = shell {
+            io = [std::fs::File::open("NUL")?, out.try_clone()?];
+            inherited = io.each_ref().map(|f| f.as_raw_handle());
+            for handle in inherited {
+                win::check(SetHandleInformation(
+                    handle,
+                    HANDLE_FLAG_INHERIT,
+                    HANDLE_FLAG_INHERIT,
+                ))?;
+            }
+            attributes.add(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &inherited)?;
+            startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+            startup.StartupInfo.hStdInput = inherited[0];
+            startup.StartupInfo.hStdOutput = inherited[1];
+            startup.StartupInfo.hStdError = inherited[1];
+        }
         // CreateProcessW resolves AppContainer storage using LOCALAPPDATA.
         // This location is not an ACL grant; the child only gets its own profile.
         let local = std::env::var_os("LOCALAPPDATA").ok_or(io::ErrorKind::NotFound)?;
@@ -209,13 +260,16 @@ pub fn start(plugin: &Path, work: &Path) -> io::Result<Process> {
             system.display(),
             Path::new(&local).display()
         ));
-        let mut command = win::wide(format!("\"{}\"", executable.display()));
+        let mut command = win::wide(match shell {
+            Some((cmd, _)) => format!("\"{}\" /D /S /V:OFF /C \"{}\"", executable.display(), cmd),
+            None => format!("\"{}\"", executable.display()),
+        });
         win::check(CreateProcessW(
             win::wide(&executable).as_ptr(),
             command.as_mut_ptr(),
             null(),
             null(),
-            0,
+            shell.is_some() as i32,
             EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
             env.as_ptr().cast(),
             win::wide(work).as_ptr(),

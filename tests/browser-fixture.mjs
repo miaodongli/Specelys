@@ -4,6 +4,7 @@ import { observe, coreProcesses, crashFixtureServer } from './worker-observer.mj
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { createRequire } from 'node:module'
 import { createServer } from 'node:http'
 import {
   copyFileSync,
@@ -23,11 +24,14 @@ const [, , cli, catalog, port = '0', seed] = process.argv
 const entry = realpathSync(cli)
 const binary = dirname(entry)
 const version = JSON.parse(readFileSync(join(binary, '../package.json'))).version
-assert(readFileSync(join(binary, 'sps-server')).includes('SPS_TEST_RESPONSES_URL'))
+const pkg = JSON.parse(readFileSync(join(binary,'../package.json')))
+const native=process.platform==='win32'
+const runtime=pkg.private ? join(binary,'..') : dirname(createRequire(entry).resolve('specelys-'+process.platform+'-'+process.arch+'/package.json'))
+assert(readFileSync(join(runtime,'bin', native ? 'sps-server.exe':'sps-server')).includes('SPS_TEST_RESPONSES_URL'))
 assert(
   readFileSync(join(binary, '../agent/codex/runtime.mjs'), 'utf8').includes('sps-local-fixture'),
 )
-const local = join(process.cwd(), '.sps-test')
+const local = process.env.SPS_TEST_TEMP || join(process.cwd(), '.sps-test')
 mkdirSync(local, { recursive: true, mode: 0o700 })
 const home = mkdtempSync(join(local, 'browser-'))
 // Optional synthetic library for local upgrade tests. Always copy into the disposable home.
@@ -228,10 +232,14 @@ input.on('line', (line) => {
 input.once('close', stop)
 setTimeout(stop, process.argv.includes('--long-idle') ? 900000 : 600000).unref()
 do {
-  app = spawn(entry, ['web', '--no-open'], {
+  app = spawn(process.execPath, [entry, 'web', '--no-open'], {
+    windowsHide:true,
     stdio: ['ignore', 'pipe', 'inherit'],
     env: {
-      PATH: dirname(process.execPath) + ':/usr/bin:/bin',
+      PATH: native ? [dirname(process.execPath),join(process.env.SystemRoot,'System32')].join(';') : dirname(process.execPath) + ':/usr/bin:/bin',
+      ...(native?{USERPROFILE:home,SystemRoot:process.env.SystemRoot,WINDIR:process.env.SystemRoot,
+        APPDATA:process.env.APPDATA,LOCALAPPDATA:process.env.LOCALAPPDATA,TEMP:process.env.TEMP,TMP:process.env.TMP}:{}),
+      ...(process.platform==='darwin'?{TMPDIR:process.env.TMPDIR}:{}),
       HOME: home,
       LANG: 'C.UTF-8',
       ...(port === 'default' ? {} : { SPS_PORT: port }),

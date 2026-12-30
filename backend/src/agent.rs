@@ -703,7 +703,13 @@ async fn run(lease: &mut Lease, tx: &mpsc::Sender<String>, payload: Value) -> io
                 let event = next?;
                 match event["kind"].as_str() {
                     Some("host") => {
-                        let response=crate::plugins::host(&proc.process,event["request"].clone(),project.clone()).await;
+                        let request=&event["request"];
+                        let response=if request["action"]=="workspace_command" {
+                            match proc.process.command(request["cmd"].as_str().unwrap_or("")).await {
+                                Ok((status,output))=>json!({"ok":true,"data":{"status":status,"output":output}}),
+                                Err(_)=>json!({"ok":false,"code":"command_unavailable"}),
+                            }
+                        } else { crate::plugins::host(&proc.process,request.clone(),project.clone()).await };
                         proc.send(json!({"kind":"host","id":event["id"],"result":response})).await?;
                         continue;
                     }

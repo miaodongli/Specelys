@@ -143,6 +143,55 @@ impl BridgeProcess {
             self.child.stdout.take().expect("piped stdout"),
         )
     }
+    // Neither the bridge nor the model gets to choose a host cwd. The same
+    // directory is maintained by ProjectView and reclaimed with this lease.
+    pub(crate) async fn command(&self, cmd: &str) -> io::Result<(i32, String)> {
+        #[cfg(target_os = "linux")]
+        {
+            let _ = cmd;
+            Err(io::ErrorKind::Unsupported.into())
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            use std::io::{Read, Seek};
+            if cmd.trim().is_empty() || cmd.chars().count() > 8192 || cmd.contains('\0') {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+            let work = self
+                .work
+                .as_ref()
+                .ok_or(io::ErrorKind::PermissionDenied)?
+                .path();
+            let private = self
+                .transfer
+                .as_ref()
+                .ok_or(io::ErrorKind::PermissionDenied)?
+                .path();
+            let mut out = tempfile::tempfile_in(private)?;
+            let mut worker = super::worker::command(work, cmd, &out)?;
+            let status = timeout(Duration::from_secs(60), async {
+                loop {
+                    if let Some(r) = worker.poll()? {
+                        return Ok::<_, io::Error>(r.status);
+                    }
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            })
+            .await??;
+            drop(worker);
+            out.rewind()?;
+            let mut data = Vec::new();
+            out.take(24_577).read_to_end(&mut data)?;
+            let text = String::from_utf8_lossy(&data);
+            let result = text
+                .replace(work.to_string_lossy().as_ref(), "/work")
+                .replace(private.to_string_lossy().as_ref(), "/private");
+            Ok((
+                status.code().unwrap_or(-1),
+                result.chars().take(6000).collect(),
+            ))
+        }
+    }
     pub(crate) fn running(&mut self) -> bool {
         self.child.try_wait().is_ok_and(|s| s.is_none())
     }

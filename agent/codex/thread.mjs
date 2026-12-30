@@ -85,11 +85,15 @@ export class CodexThread {
       if (account?.account?.type !== 'chatgpt') throw new PublicError(loginError)
     }
     const modelProvider = config.provider === 'codex' ? 'openai' : config.provider + '_api'
+    const isolated = Boolean(runtime.child?.spsCwd)
+    const cwd = isolated ? runtime.child.spsCwd : '/work'
     const thread = await runtime.rpc('thread/start', {
       modelProvider,
       model: config.model,
       ephemeral: true,
-      cwd: '/work',
+      cwd,
+      ...(isolated ? { isolatedDynamicTools:true, environments:[],
+        baseInstructions:'You are the local Specelys research assistant. Use only user-authorized tools supplied by this host. Keep scientific originals private.' } : {}),
 
       developerInstructions: instructions,
       dynamicTools: dynamicTools(tools),
@@ -97,9 +101,10 @@ export class CodexThread {
     if (
       thread.modelProvider !== modelProvider ||
       !thread.thread?.id ||
-      (thread.cwd != null && thread.cwd !== '/work') ||
+      (thread.cwd != null && thread.cwd !== cwd) ||
+      (isolated && thread.isolatedDynamicTools!==true) ||
       (config.model && thread.model !== config.model) ||
-      thread.sandbox?.type !== 'workspaceWrite' ||
+      thread.sandbox?.type !== (isolated?'readOnly':'workspaceWrite') ||
       thread.sandbox.networkAccess !== false
     ) {
       throw new PublicError('未能核实模型或工作区权限，本轮未发送。')

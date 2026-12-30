@@ -4,6 +4,35 @@ use std::{
     net::{SocketAddr, TcpListener, TcpStream},
     time::Duration,
 };
+#[cfg(windows)]
+fn network_denied_at_startup() -> bool {
+    // LPAC can reject Winsock initialization itself. Rust's std::net aborts
+    // (winsock.rs:25) in that case, so also verify the native socket call.
+    #[link(name = "ws2_32")]
+    unsafe extern "system" {
+        fn WSAStartup(version: u16, data: *mut u8) -> i32;
+        fn socket(family: i32, kind: i32, protocol: i32) -> usize;
+        fn WSAGetLastError() -> i32;
+    }
+    let mut data = [0usize; 128];
+    // SAFETY: WSADATA is smaller than this aligned buffer. Probe only AF_INET/TCP.
+    unsafe {
+        let result = WSAStartup(0x202, data.as_mut_ptr().cast());
+        if result == 0 {
+            return false;
+        }
+        if socket(2, 1, 6) != usize::MAX {
+            std::process::exit(54)
+        }
+        let error = WSAGetLastError();
+        fs::write("network-denied", format!("{result} {error}")).unwrap();
+        matches!(error, 10093 | 10013 | 10091)
+    }
+}
+#[cfg(not(windows))]
+fn network_denied_at_startup() -> bool {
+    false
+}
 fn main() {
     // Diagnostic codes are independent of localized OS messages. No private
     // paths or file contents go to the parent or CI logs.
@@ -28,18 +57,20 @@ fn main() {
                 std::process::exit(51);
             }
         }
-        if TcpStream::connect_timeout(&address, Duration::from_secs(2)).is_ok() {
-            std::process::exit(52);
-        }
-        // A private Linux network namespace may bind its own loopback.
-        // The host must still be unable to reach it.
-        if let Ok(local) = TcpListener::bind("127.0.0.1:0") {
-            fs::write("listen.tmp", local.local_addr().unwrap().to_string()).unwrap();
-            fs::rename("listen.tmp", "listen").unwrap();
-            while !std::path::Path::new("checked").exists() {
-                std::thread::sleep(Duration::from_millis(25));
+        if !network_denied_at_startup() {
+            if TcpStream::connect_timeout(&address, Duration::from_secs(2)).is_ok() {
+                std::process::exit(52);
             }
-            drop(local);
+            // A private Linux network namespace may bind its own loopback.
+            // The host must still be unable to reach it.
+            if let Ok(local) = TcpListener::bind("127.0.0.1:0") {
+                fs::write("listen.tmp", local.local_addr().unwrap().to_string()).unwrap();
+                fs::rename("listen.tmp", "listen").unwrap();
+                while !std::path::Path::new("checked").exists() {
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                drop(local);
+            }
         }
         if env::vars_os().any(|(k, _)| k.to_string_lossy().starts_with("SPS_")) {
             std::process::exit(53);

@@ -146,3 +146,46 @@ impl Drop for Worker {
         let _ = self.0.wait();
     }
 }
+
+pub(crate) fn command(work: &Path, command: &str, out: &File) -> io::Result<Worker> {
+    if !work.is_dir() || work.canonicalize()? != work {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    // Same deny-by-default policy. An ordinary command gets only the projected
+    // copy and system executables; never point PLUGIN at a user installation.
+    let mut cmd = Command::new("/usr/bin/sandbox-exec");
+    cmd.env_clear()
+        .current_dir(work)
+        .env("HOME", work)
+        .env("TMPDIR", work)
+        .env("PATH", "/usr/bin:/bin")
+        .env("LANG", "en_US.UTF-8")
+        .args(["-D", "PLUGIN=/usr/bin", "-D", "ENTRY=/bin/sh"])
+        .arg("-D")
+        .arg(format!("JOB={}", work.display()))
+        .args([
+            "-p",
+            &format!("{PROFILE}\n(allow process-exec (subpath \"/usr/bin\"))"),
+            "/bin/sh",
+            "-c",
+            command,
+        ])
+        .stdin(Stdio::null())
+        .stdout(out.try_clone()?)
+        .stderr(out.try_clone()?)
+        .process_group(0);
+    // SAFETY: setrlimit is async-signal-safe.
+    unsafe {
+        cmd.pre_exec(|| {
+            let bound = libc::rlimit {
+                rlim_cur: 1 << 26,
+                rlim_max: 1 << 26,
+            };
+            if libc::setrlimit(libc::RLIMIT_FSIZE, &bound) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    Ok(Worker(cmd.spawn()?))
+}

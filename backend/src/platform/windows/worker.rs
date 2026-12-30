@@ -89,3 +89,7 @@ impl Worker {
         }))
     }
 }
+
+pub(crate) fn command(work: &Path, cmd: &str, out: &File) -> io::Result<Worker> {
+    container::command(work, cmd, out).map(Worker)
+}

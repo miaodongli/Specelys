@@ -80,6 +80,10 @@ fn native_worker_reads_only_delivered_input_and_cannot_connect() {
         result.status,
         task.path().join("step").is_file()
     );
+    if let Ok(denied) = fs::read_to_string(task.path().join("network-denied")) {
+        assert!(denied.split_whitespace().count() == 2);
+        eprintln!("OS denied socket startup and socket creation: {denied}");
+    }
     drop(worker);
     let mut body = String::new();
     open_output(&task.path().join("response.json"))
@@ -90,4 +94,44 @@ fn native_worker_reads_only_delivered_input_and_cannot_connect() {
     let job = task.path().to_owned();
     task.close().unwrap();
     assert!(!job.exists());
+}
+
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn projected_shell_cannot_open_siblings() {
+    use std::io::Seek;
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    let work = base.join("work");
+    files::private_dir(&work).unwrap();
+    fs::write(work.join("source.txt"), b"synthetic").unwrap();
+    fs::write(base.join("private.txt"), b"sibling-private").unwrap();
+    let mut out = tempfile::tempfile_in(&base).unwrap();
+    let cmd = if cfg!(windows) {
+        r"type source.txt > result.txt && type result.txt & type ..\private.txt"
+    } else {
+        "cat source.txt > result.txt && cat result.txt; cat ../private.txt"
+    };
+    let mut proc = super::worker::command(&work, cmd, &out).unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    let status = loop {
+        if let Some(r) = proc.poll().unwrap() {
+            break r.status;
+        }
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    drop(proc);
+    out.rewind().unwrap();
+    let mut data = Vec::new();
+    out.read_to_end(&mut data).unwrap();
+    let text = String::from_utf8_lossy(&data);
+    assert!(
+        text.contains("synthetic"),
+        "command exit {status} and output length {}",
+        data.len()
+    );
+    assert!(!text.contains("sibling-private"));
+    assert_eq!(fs::read(work.join("result.txt")).unwrap(), b"synthetic");
+    assert!(!status.success());
 }

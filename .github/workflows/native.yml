@@ -65,6 +65,7 @@ jobs:
           npm ci --no-fund --no-audit
           npm run build:web
           node tests/native/smoke.mjs bin/sps.mjs
+          node tests/native/thread.mjs .
       - name: Rust tests including native worker
         env:
           SPS_WEB_ROOT: ${{ github.workspace }}/web-dist

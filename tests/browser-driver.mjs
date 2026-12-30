@@ -13,7 +13,8 @@ export const wsl = (...args) =>
     encoding: 'utf8',
     windowsHide: true,
   }).trim()
-export const local = (p) => wsl('wslpath', '-w', p)
+const useWsl = process.platform==='win32' && process.env.SPS_NATIVE!=='1'
+export const local = (p) => !useWsl ? p : wsl('wslpath', '-w', p)
 const { chromium } = createRequire(import.meta.url)(process.env.SPS_PLAYWRIGHT || 'playwright')
 export const button = (p, name) => p.getByRole('button', { name, exact: true }).first()
 export const tool = (name, args, hold) => ({ name, args, hold })
@@ -21,15 +22,16 @@ export const call = (plugin, operation, params = {}, extras = {}) =>
   tool('plugin_call', { plugin, operation, params, ...extras })
 export const discover = (plugin, operation) => tool('plugin_discover', { plugin, operation })
 export async function run(check) {
-  const base = wsl('wslpath', '-u', root)
+  const base = useWsl ? wsl('wslpath', '-u', root) : root
   const entry =
     process.env.SPS_CLI ||
-    (process.argv.includes('--installed')
+    (!useWsl && process.argv.includes('--installed') ? assert.fail('请指定 SPS_CLI') : process.argv.includes('--installed')
       ? wsl('bash', '-lc', 'command -v sps')
       : base + '/bin/sps.mjs')
   const cli = spawn(
-    'wsl.exe',
+    useWsl ? 'wsl.exe' : process.execPath,
     [
+      ...(useWsl ? [
       '--distribution',
       'Ubuntu',
       '--cd',
@@ -39,6 +41,7 @@ export async function run(check) {
       '-lc',
       'exec node tests/browser-fixture.mjs "$@"',
       'sps',
+      ] : [join(base,'tests/browser-fixture.mjs')]),
       entry,
       process.env.SPS_CATALOG || '',
       process.env.SPS_CHECK_PORT || '0',
@@ -81,7 +84,7 @@ export async function run(check) {
     let ctx
     const launch = async () => {
       browser = await chromium.launch({
-        channel: 'chrome',
+        ...(process.env.SPS_CHROMIUM==='1'?{}:{channel:'chrome'}),
         headless: true,
         args: ['--disable-background-networking'],
       })
@@ -153,7 +156,7 @@ export async function run(check) {
     }
     const project = async (path = info.project) => {
       await btn('添加项目').click()
-      await page.getByPlaceholder('粘贴 Windows 或 Ubuntu 路径').fill(path)
+      await page.getByPlaceholder(/粘贴.*路径/).fill(path)
       await btn('使用此文件夹').click()
       await page.locator('.project-link[aria-label^="项目菜单 "]').waitFor()
     }
