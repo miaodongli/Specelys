@@ -3,7 +3,10 @@
 function target(id, triple) {
   const [os, cpu] = id.split('-')
   return Object.freeze({
-    id, os, cpu, target: triple,
+    id,
+    os,
+    cpu,
+    target: triple,
     package: 'specelys-' + id,
     backend: os === 'win32' ? 'sps-server.exe' : 'sps-server',
     native: os !== 'linux',

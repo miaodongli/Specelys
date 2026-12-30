@@ -13,8 +13,8 @@ export const wsl = (...args) =>
     encoding: 'utf8',
     windowsHide: true,
   }).trim()
-const useWsl = process.platform==='win32' && process.env.SPS_NATIVE!=='1'
-export const local = (p) => !useWsl ? p : wsl('wslpath', '-w', p)
+const useWsl = process.platform === 'win32' && process.env.SPS_NATIVE !== '1'
+export const local = (p) => (!useWsl ? p : wsl('wslpath', '-w', p))
 const { chromium } = createRequire(import.meta.url)(process.env.SPS_PLAYWRIGHT || 'playwright')
 export const button = (p, name) => p.getByRole('button', { name, exact: true }).first()
 export const tool = (name, args, hold) => ({ name, args, hold })
@@ -25,23 +25,27 @@ export async function run(check) {
   const base = useWsl ? wsl('wslpath', '-u', root) : root
   const entry =
     process.env.SPS_CLI ||
-    (!useWsl && process.argv.includes('--installed') ? assert.fail('请指定 SPS_CLI') : process.argv.includes('--installed')
-      ? wsl('bash', '-lc', 'command -v sps')
-      : base + '/bin/sps.mjs')
+    (!useWsl && process.argv.includes('--installed')
+      ? assert.fail('请指定 SPS_CLI')
+      : process.argv.includes('--installed')
+        ? wsl('bash', '-lc', 'command -v sps')
+        : base + '/bin/sps.mjs')
   const cli = spawn(
     useWsl ? 'wsl.exe' : process.execPath,
     [
-      ...(useWsl ? [
-      '--distribution',
-      'Ubuntu',
-      '--cd',
-      base,
-      '--exec',
-      'bash',
-      '-lc',
-      'exec node tests/browser-fixture.mjs "$@"',
-      'sps',
-      ] : [join(base,'tests/browser-fixture.mjs')]),
+      ...(useWsl
+        ? [
+            '--distribution',
+            'Ubuntu',
+            '--cd',
+            base,
+            '--exec',
+            'bash',
+            '-lc',
+            'exec node tests/browser-fixture.mjs "$@"',
+            'sps',
+          ]
+        : [join(base, 'tests/browser-fixture.mjs')]),
       entry,
       process.env.SPS_CATALOG || '',
       process.env.SPS_CHECK_PORT || '0',
@@ -84,7 +88,7 @@ export async function run(check) {
     let ctx
     const launch = async () => {
       browser = await chromium.launch({
-        ...(process.env.SPS_CHROMIUM==='1'?{}:{channel:'chrome'}),
+        ...(process.env.SPS_CHROMIUM === '1' ? {} : { channel: 'chrome' }),
         headless: true,
         args: ['--disable-background-networking'],
       })

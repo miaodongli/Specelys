@@ -24,10 +24,20 @@ const [, , cli, catalog, port = '0', seed] = process.argv
 const entry = realpathSync(cli)
 const binary = dirname(entry)
 const version = JSON.parse(readFileSync(join(binary, '../package.json'))).version
-const pkg = JSON.parse(readFileSync(join(binary,'../package.json')))
-const native=process.platform==='win32'
-const runtime=pkg.private ? join(binary,'..') : dirname(createRequire(entry).resolve('specelys-'+process.platform+'-'+process.arch+'/package.json'))
-assert(readFileSync(join(runtime,'bin', native ? 'sps-server.exe':'sps-server')).includes('SPS_TEST_RESPONSES_URL'))
+const pkg = JSON.parse(readFileSync(join(binary, '../package.json')))
+const native = process.platform === 'win32'
+const runtime = pkg.private
+  ? join(binary, '..')
+  : dirname(
+      createRequire(entry).resolve(
+        'specelys-' + process.platform + '-' + process.arch + '/package.json',
+      ),
+    )
+assert(
+  readFileSync(join(runtime, 'bin', native ? 'sps-server.exe' : 'sps-server')).includes(
+    'SPS_TEST_RESPONSES_URL',
+  ),
+)
 assert(
   readFileSync(join(binary, '../agent/codex/runtime.mjs'), 'utf8').includes('sps-local-fixture'),
 )
@@ -40,7 +50,7 @@ if (seed) {
   copyFileSync(seed, join(home, '.specelys/library.sqlite'))
 }
 const jobRoot = join(home, 'test-temp')
-mkdirSync(jobRoot, {mode:0o700})
+mkdirSync(jobRoot, { mode: 0o700 })
 const project = join(home, 'lab')
 mkdirSync(project)
 mkdirSync(join(project, 'results'))
@@ -235,13 +245,24 @@ input.once('close', stop)
 setTimeout(stop, process.argv.includes('--long-idle') ? 900000 : 600000).unref()
 do {
   app = spawn(process.execPath, [entry, 'web', '--no-open'], {
-    windowsHide:true,
+    windowsHide: true,
     stdio: ['ignore', 'pipe', 'inherit'],
     env: {
-      PATH: native ? [dirname(process.execPath),join(process.env.SystemRoot,'System32')].join(';') : dirname(process.execPath) + ':/usr/bin:/bin',
-      ...(native?{USERPROFILE:home,SystemRoot:process.env.SystemRoot,WINDIR:process.env.SystemRoot,
-        APPDATA:process.env.APPDATA,LOCALAPPDATA:process.env.LOCALAPPDATA,TEMP:process.env.TEMP,TMP:process.env.TMP}:{}),
-      ...(!native?{TMPDIR:jobRoot}:{}),
+      PATH: native
+        ? [dirname(process.execPath), join(process.env.SystemRoot, 'System32')].join(';')
+        : dirname(process.execPath) + ':/usr/bin:/bin',
+      ...(native
+        ? {
+            USERPROFILE: home,
+            SystemRoot: process.env.SystemRoot,
+            WINDIR: process.env.SystemRoot,
+            APPDATA: process.env.APPDATA,
+            LOCALAPPDATA: process.env.LOCALAPPDATA,
+            TEMP: process.env.TEMP,
+            TMP: process.env.TMP,
+          }
+        : {}),
+      ...(!native ? { TMPDIR: jobRoot } : {}),
       HOME: home,
       LANG: 'C.UTF-8',
       ...(port === 'default' ? {} : { SPS_PORT: port }),

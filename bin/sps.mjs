@@ -2,7 +2,7 @@
 import { createInterface } from 'node:readline'
 import { createConnection } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
-let localRequest,controlPresent,startServer,browserReady,openBrowser,doctor
+let localRequest, controlPresent, startServer, browserReady, openBrowser, doctor
 import manifest from '../package.json' with { type: 'json' }
 
 const usage = `Specelys · SPS 本机科研工作台
@@ -27,7 +27,7 @@ Agent 首次发送消息时启动。选择 ChatGPT 在 SPS 中独立登录，或
 在「插件」中检查并导入下载好的 SPS 离线包。工程由对应插件打开，手动保存到项目文件夹。
 仅允许经过核验的摘要和授权字段交给当前模型。停用或卸载插件保留已保存的文件。`
 
-async function control(port, command, expected=manifest.version) {
+async function control(port, command, expected = manifest.version) {
   const reply = await localRequest(port, command, expected)
   if (reply === undefined) return
   let info
@@ -38,9 +38,14 @@ async function control(port, command, expected=manifest.version) {
   }
   if (info?.app !== 'specelys' || info.port !== port)
     throw new Error('未能确认 SPS 实例，已取消操作。')
-  if (info.version !== expected && expected===manifest.version && command!=='open' &&
-      info.result==='mismatch' && /^0\.(?:19|20)\.\d+(?:-(?:local|rc)\.\d+)?$/.test(info.version))
-    return control(port,command,info.version)
+  if (
+    info.version !== expected &&
+    expected === manifest.version &&
+    command !== 'open' &&
+    info.result === 'mismatch' &&
+    /^0\.(?:19|20)\.\d+(?:-(?:local|rc)\.\d+)?$/.test(info.version)
+  )
+    return control(port, command, info.version)
   if (info.version !== expected)
     throw new Error(
       `端口 ${port} 上的 SPS ${info.version} 与当前版本 ${manifest.version} 不同，请先保存工作并运行 sps stop。`,
@@ -95,12 +100,13 @@ async function main([command, ...args]) {
     console.log(manifest.version)
     return
   }
-  if (!['web','status','stop','doctor'].includes(command)) throw new Error(usage)
-  const [major,minor]=process.versions.node.split('.').map(Number)
-  if (major<22 || major===22 && minor<18) throw Error('SPS 需要 Node.js 22.18 或更高版本。')
-  ;({localRequest,controlPresent,startServer,browserReady,openBrowser,doctor}=await import('../agent/platform/desktop.mjs'))
-  if (command==='doctor' && !args.length) return doctor()
-  if (command==='doctor') throw new Error(usage)
+  if (!['web', 'status', 'stop', 'doctor'].includes(command)) throw new Error(usage)
+  const [major, minor] = process.versions.node.split('.').map(Number)
+  if (major < 22 || (major === 22 && minor < 18)) throw Error('SPS 需要 Node.js 22.18 或更高版本。')
+  ;({ localRequest, controlPresent, startServer, browserReady, openBrowser, doctor } =
+    await import('../agent/platform/desktop.mjs'))
+  if (command === 'doctor' && !args.length) return doctor()
+  if (command === 'doctor') throw new Error(usage)
   let input = process.env.SPS_PORT || '6060'
   let launch = process.env.SPS_NO_OPEN !== '1'
   while (args.length) {

@@ -1,5 +1,11 @@
 # 维护 SPS 包内的 Codex Core
 
+## 0.20 的三平台约束
+
+本版固定 0.180.0。Linux 继续使用原有的切换与回退工具。桌面资产在 [archives.json](../../agent/platform/archives.json) 中补齐两个目标归档及逐文件摘要，`npm run prepare:runtime` 和 `npm run verify:runtime` 都要核对同版、同提交。上游升级必须同时更新三个目标，并在三个原生运行器上完成 CLI、动态工具、打断与恢复验证。单独通过 Linux 的采用检查不能发布新版主包。
+
+Windows 和 macOS 在 `thread/start` 增加实验字段 `environments` 和 `isolatedDynamicTools`。必须检查回执中的隔离标记以及只读、无网络的工具策略。发现兼容性变化先拒绝发送，禁止降级为未隔离执行。适配器开关和实验字段见 [protocol.mjs](../../scripts/core/protocol.mjs)。
+
 ## 0.19 的兼容范围
 
 沿用 0.180.0 的程序、上游提交和原有许可。将原生压缩的总量阈值、作用范围、轮末阈值和窗口用量字段纳入协议检查。只变更投影及其摘要。候选验证要检查 90% 工具安全点和 96% 轮末压缩、上下文压缩失败与取消、两次换模型和撤权后重建。用量事件的 `last` 用于窗口，`total` 只用于辨别累计报告。详见[窗口与研究记录](research-context.md)。

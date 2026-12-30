@@ -200,16 +200,22 @@ impl BridgeProcess {
     }
     pub(crate) fn retire(self) {
         let work = self.work;
+        #[cfg(not(target_os = "linux"))]
+        let transfer = self.transfer;
         let mut child = self.child;
 
         tokio::spawn(async move {
             if timeout(Duration::from_secs(2), child.wait()).await.is_err() {
                 let _ = child.kill().await;
             }
-            if let Some(dir) = work {
-                // Directory cleanup can involve many generated files.
-                let _ = tokio::task::spawn_blocking(move || drop(dir)).await;
-            }
+            // Windows can refuse removal while the bridge still pins its
+            // handoff directory. Release both leases after reaping the child.
+            let _ = tokio::task::spawn_blocking(move || {
+                drop(work);
+                #[cfg(not(target_os = "linux"))]
+                drop(transfer);
+            })
+            .await;
         });
     }
 }

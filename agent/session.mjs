@@ -193,7 +193,7 @@ export class Session {
         tools: [
           ...tools,
           ...(context.window ? [taskTool] : []),
-          ...(context.host ? [...managementTools,...commandTools] : []),
+          ...(context.host ? [...managementTools, ...commandTools] : []),
           ...(research ? [researchTool] : []),
         ],
         history: context.pairs,
@@ -337,14 +337,26 @@ export class Session {
       return this.finish('error', '研究记录或授权已更新，本轮已停止。')
     if (tool === 'workspace_command' && commandTools.length && this.context.host) {
       active.changed = true
-      this.emit({ kind:'progress',text:'正在隔离工作副本执行命令' })
-      void command(this.context,active,args).then((result)=>{
-        if (this.active!==active) return
-        this.emit({kind:'shell',text:['$ '+String(args?.cmd??'').slice(0,2000),result.output,'退出码 '+(result.status??'未执行')].filter(Boolean).join('\n')})
-        this.thread.respond(id,result)
-      }).catch(()=>{
-        if(this.active===active)this.thread.respond(id,{ok:false,code:'command_unavailable'})
-      })
+      this.emit({ kind: 'progress', text: '正在隔离工作副本执行命令' })
+      void command(this.context, active, args)
+        .then((result) => {
+          if (this.active !== active) return
+          this.emit({
+            kind: 'shell',
+            text: [
+              '$ ' + String(args?.cmd ?? '').slice(0, 2000),
+              result.output,
+              '退出码 ' + (result.status ?? '未执行'),
+            ]
+              .filter(Boolean)
+              .join('\n'),
+          })
+          this.thread.respond(id, result)
+        })
+        .catch(() => {
+          if (this.active === active)
+            this.thread.respond(id, { ok: false, code: 'command_unavailable' })
+        })
       return
     }
     if (tool === 'window_task' && active.task) {

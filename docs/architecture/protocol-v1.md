@@ -6,6 +6,20 @@
 
 市场使用外部 `catalog.json` 数组。每项含 `id, name, version, description, size, sha256` 和可选 `author`。同目录包名为 `<id>-<version>.tar.gz`。默认 `~/.specelys/market/catalog.json`，也可用 `SPS_PLUGIN_CATALOG` 选择目录文件。离线导入无需目录。安装包先在临时目录解包并检查清单和入口，通过后才启用。安装、启停、更新都更换 generation，旧页面和旧请求失效。原版能兼容就继续运行，不自动升级。
 
+## 平台入口与更新
+
+0.20 继续使用 `sps/1`。发布者为每个平台分别交付归档。根目录入口统一命名为 `run`，保留 tar 可执行位。要让本机软件源按固定文件名找到归档，可以为每个目标使用自己的下载目录和 `catalog.json`。
+
+| 目标 | 计算入口 | 运行方式 |
+|---|---|---|
+| Linux x64 | ELF64 x86-64 或绝对解释器的 LF 脚本 | 只读挂载 `/plugin`，当前目录是 `/job` |
+| Windows x64 | PE32+ AMD64 可执行程序，不能是 DLL | 只在一次性副本里将 `run` 改名为 `run.exe`。压缩包内不要再放同名 `run.exe`。在独立 AppContainer 与作业对象中执行 |
+| macOS arm64 | 原生 arm64 Mach-O 可执行程序或具有可用绝对解释器的 LF 脚本 | 系统沙箱只允许所需的系统资源、插件只读目录和本次作业目录 |
+
+以当前目录为作业根，按相对路径读写约定文件。用可执行文件的实际位置确定插件资源目录。Windows 和 macOS 不提供 Linux 挂载名。专业依赖、资源定位以及原生库兼容性由插件验证。不要假定可运行用户安装的 Python、任意系统命令或其他插件。能通过包头检查也要实测本地计算、超时、取消与异常退出。独立应用包不满足插件协议。
+
+用户选择离线包后，宿主核对解包上限、清单、权限、入口与 SHA-256。已安装同 ID 时需要更高版本、摘要和原 `generation`。确认后仍要核验当前代次与锁。失败保留原安装，停用状态与项目限制不扩大。Agent 只能从当轮获准的单文件、指定目录的有限候选或已配置本机目录中选择。没有全盘发现、后台下载或自动更新。
+
 ## 兼容范围与资源限制
 
 严格的 `sps.json` 和 `sps/1` 消息保持兼容。声明是能力上限，授权由宿主在每次实际交付时核查。清单不增加权限白名单、用户路径或自报可信字段。新作者可直接参考[开发者接入说明](../../sdk/README.md)。[宿主调度](tool-dispatch.md)解释如何检查、安装、启用和撤销。
@@ -37,7 +51,7 @@
 
 ## 隔离和释放
 
-宿主在 sandbox 受限页面中加载插件，建立专属 MessagePort。工作台依据持有的端口绑定身份，忽略插件自报的项目与路径。插件使用 SDK 接收操作，发出工程状态、变更通知和计算请求。宿主只接收当前 generation、instance 和 document 下的结果。宿主禁止页面联网及访问上层 DOM。重计算使用独立进程，宿主按任务创建私有目录，通过命名空间只读挂载 `/plugin`。可写空间仅 `/job`，入口为 `/plugin/run`。读取 `/job/request.json` 和 `input-0` 等，写出 `response.json`，由宿主校验后读回。工作进程不参与工具发现。停止、超时、失败和成功都释放子进程与临时文件。
+宿主在 sandbox 受限页面中加载插件，建立专属 MessagePort。工作台依据持有的端口绑定身份，忽略插件自报的项目与路径。插件使用 SDK 接收操作，发出工程状态、变更通知和计算请求。宿主只接收当前 generation、instance 和 document 下的结果。宿主禁止页面联网及访问上层 DOM。重计算使用独立进程，宿主按任务创建私有目录，具体路径和隔离机制见上表。入口读取当前目录中的 `request.json` 和 `input-0` 等，写出 `response.json`，由宿主校验后读回。工作进程不参与工具发现。停止、超时、失败和成功都释放子进程与临时文件。
 
 ## 外观同步
 
@@ -103,7 +117,7 @@ button, input { font-size: var(--sps-ui-size, 14px); }
 - `index.html` 将脚本和样式内联。插件的按钮调用 `SPS.action(operation, params, files)`，`files` 是用户选择的 `File[]`。Agent 通过相同的操作标识进入同一个 `execute`。两边都要覆盖所有核心操作，包括人工应用的参数和未保存的选择。
 - 每页只注册一次 `SPS.attach({snapshot, execute, saved, ready})`。必需的 `snapshot()` 返回 `{name, dirty, current, version}`。这里的 `current` 是简短工作状态，不能放结果数组。`version` 是工程版本整数。`ready` 和 `saved` 是可选回调。
 - `execute(operation, params, ctx)` 可异步。`ctx.actor` 为 `human` 或 `agent`，其余字段有 `document, call, files, signal, run`。纯界面操作可直接执行。重计算调用 `await ctx.run(params, files, taskSignal)`，其中 `taskSignal` 可省略。每个子任务分别绑定取消信号。未经授权的文件、输出路径或模型配置不得塞入参数。
-- `run` 在 `/job` 中读 `request.json`。`operation, params, files, instance, document, job` 分别是操作、参数、输入文件名列表和三种身份。列表中第 i 个文件的内容读 `input-i`，从零计数。写入 `response.json` 的顶层必须是 JSON 对象，随后进程退出。`ctx.run` 的结果仅供插件处理，插件自己生成给 Agent 的简短回执。当前计算单次上限 300 秒，工作进程返回文件最多 128 MiB，工作进程的临时文件随任务释放。
+- `run` 在当前作业目录中读 `request.json`。`operation, params, files, instance, document, job` 分别是操作、参数、输入文件名列表和三种身份。列表中第 i 个文件的内容读 `input-i`，从零计数。写入 `response.json` 的顶层必须是 JSON 对象，随后进程退出。`ctx.run` 的结果仅供插件处理，插件自己生成给 Agent 的简短回执。当前计算单次上限 300 秒，工作进程返回文件最多 128 MiB，工作进程的临时文件随任务释放。
 - `mode: "read"` 可以返回 `data`。每次 `JSON.stringify(data)` 最多 64,000 个 JavaScript 字符单元，表格和长数组分段交付。第一页给 `resultId`，后续页要求带上它。插件完成计算前再次检查工程、输入版本和取消信号。若结果过期，返回 `{ok:false, code:"stale", summary:"结果已更新，请从第一页重读"}`。SPS 不理解插件数据的依赖关系，版本有效性由插件验证。
 - 用户确认新参数后调用 `SPS.changed(summary, true)`。只改变视区时可用 `SPS.state()` 或 `SPS.changed(summary, false)`。影响计算的修改必须作废过期任务，局部重算后更新依赖它的比较。宿主把有效变更发到运行中的同一轮 `turn/steer`。空闲时不发推理请求。下一轮从 `snapshot` 提供的最新状态继续。
 - `open` 用于替换整个工程，`action` 用于在当前工程内修改。`save` 和 `export` 返回 `{ok:true, code:"ok", summary, version, name, output}`，`output` 是 `Blob`，`name` 是建议文件名。操作失败时不要先清除修改标记。只在 `saved(path, version)` 回调且版本仍相同时标记为已保存。导出不会触发该回调。用户不接受覆盖，或确认期间目标发生变化，原文件保持不变。

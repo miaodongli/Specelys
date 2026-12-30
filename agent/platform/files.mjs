@@ -15,9 +15,31 @@ import {
 import { isAbsolute, resolve, relative, join, dirname, basename, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { createHash, randomUUID } from 'node:crypto'
-import { realpathSync, openSync, fsyncSync, unlinkSync, writeSync, closeSync as closeFile } from 'node:fs'
-import { windows, darwin,winName } from './native.mjs'
-import { ArtifactError, pinRoot, child, close as closeSync, stat, checkedPath, fdPath, openInputAt, samePath, makeDir, unlink, publish, stageFile, ensureRoot } from './handles.mjs'
+import {
+  realpathSync,
+  openSync,
+  fsyncSync,
+  unlinkSync,
+  writeSync,
+  closeSync as closeFile,
+} from 'node:fs'
+import { windows, darwin, winName } from './native.mjs'
+import {
+  ArtifactError,
+  pinRoot,
+  child,
+  close as closeSync,
+  stat,
+  checkedPath,
+  fdPath,
+  openInputAt,
+  samePath,
+  makeDir,
+  unlink,
+  publish,
+  stageFile,
+  ensureRoot,
+} from './handles.mjs'
 export { ArtifactError }
 
 const readBytes = promisify(read)
@@ -79,7 +101,7 @@ export function openFile(root, parts) {
     const entry = lstatSync(file, { bigint: true })
     if (!entry.isFile() || entry.nlink !== 1n || entry.dev !== stat(root).dev)
       throw new ArtifactError('unsafe_file')
-    const fd = openInputAt(parent,name)
+    const fd = openInputAt(parent, name)
     try {
       const current = stat(fd)
       if (
@@ -101,7 +123,7 @@ export function openFile(root, parts) {
 
 export async function snapshot({ fd, current, name }, signal) {
   const bytes = Buffer.allocUnsafe(Number(current.size))
-  for (let offset = 0; offset < bytes.length;) {
+  for (let offset = 0; offset < bytes.length; ) {
     signal.throwIfAborted()
     const { bytesRead } = await readBytes(fd, bytes, offset, bytes.length - offset, offset)
     if (!bytesRead) throw new ArtifactError('file_changed')
@@ -120,14 +142,14 @@ export async function snapshot({ fd, current, name }, signal) {
 
 export function pinnedDirectory(workspace, fd, parts) {
   if (
-    !samePath(checkedPath(fd),resolve(workspace.path, ...parts)) ||
+    !samePath(checkedPath(fd), resolve(workspace.path, ...parts)) ||
     stat(fd).dev !== stat(workspace.fd).dev
   )
     throw new ArtifactError('unsafe_file')
 }
 
 export function verifyFile(ws, path, file, expected) {
-  if (!samePath(checkedPath(file.fd),resolve(ws.path, path)))
+  if (!samePath(checkedPath(file.fd), resolve(ws.path, path)))
     throw new ArtifactError('unsafe_file')
   if (expected && fileVersion(file.current) !== fileVersion(expected))
     throw new ArtifactError('file_changed')
@@ -210,7 +232,7 @@ export function commit(workspace, parts, source, expected, recheck, mode, before
   let staged = false
   try {
     if (
-      !samePath(checkedPath(parent),resolve(workspace.path, ...parts)) ||
+      !samePath(checkedPath(parent), resolve(workspace.path, ...parts)) ||
       stat(parent).dev !== stat(workspace.fd).dev
     )
       throw new ArtifactError('unsafe_file')
@@ -220,17 +242,17 @@ export function commit(workspace, parts, source, expected, recheck, mode, before
       const version = fileVersion(previous)
       if (expected !== version) return { conflict: true, version }
     } else if (expected != null) return { conflict: true }
-    stageFile(parent,stage,source,mode,beforeCommit)
+    stageFile(parent, stage, source, mode, beforeCommit)
     staged = true
     recheck()
-    if (!samePath(checkedPath(parent),resolve(workspace.path, ...parts)))
+    if (!samePath(checkedPath(parent), resolve(workspace.path, ...parts)))
       throw new ArtifactError('unsafe_file')
     if (previous) {
       const now = lstatSync(destination, { bigint: true })
       if (!now.isFile() || fileVersion(now) !== expected || now.nlink !== 1n)
         return { conflict: true }
     }
-    staged = !publish(parent,stage,name,Boolean(previous))
+    staged = !publish(parent, stage, name, Boolean(previous))
     return { saved: true, path: resolve(workspace.path, ...parts, name) }
   } finally {
     if (staged) unlink(parent, stage)
@@ -251,11 +273,11 @@ export function parents(ws, file, markers) {
       dir.push(name)
       pinnedDirectory(ws, parent, dir.slice(0, -1))
       try {
-        makeDir(parent,name)
+        makeDir(parent, name)
       } catch (e) {
         if (e.code !== 'EEXIST') throw e
       }
-      const next = child(parent,name)
+      const next = child(parent, name)
       if (parent !== ws.fd) closeSync(parent)
       parent = next
       if (marked(parent, markers)) throw new ArtifactError('unsafe_file')
@@ -319,7 +341,7 @@ export function walk(ws, { skip, skipDirectory, markers, tooLarge, index }, visi
         if (skipDirectory(name)) continue
         let next
         try {
-          next = child(fd,name)
+          next = child(fd, name)
           list(next, [...parts, name])
         } catch (e) {
           if (!['EACCES', 'EPERM', 'ENOENT', 'ENOTDIR', 'ELOOP'].includes(e.code)) throw e
@@ -341,7 +363,7 @@ export function bytesOf(ws, path, expected, file, maxFile, conflict) {
     const bytes = readFileSync(fd)
     if (
       fileVersion(fstatSync(fd, { bigint: true })) !== fileVersion(current) ||
-      !samePath(checkedPath(fd),join(ws.path, path))
+      !samePath(checkedPath(fd), join(ws.path, path))
     )
       throw conflict()
     return bytes
@@ -357,7 +379,7 @@ export function removeCopy(ws, path) {
       name = parts.pop()
     parent = descend(ws.fd, parts)
     pinnedDirectory(ws, parent, parts)
-    unlink(parent,name)
+    unlink(parent, name)
   } catch (e) {
     if (e.code !== 'ENOENT') throw e
   } finally {
@@ -382,27 +404,32 @@ export function guardEnvironment(ws, parts, markers) {
 // the bridge, and a changed source invalidates the transaction before inspection.
 export async function transferPackage(fd, current, consume) {
   if (!windows && !darwin) return consume(fd)
-  const root=process.env.SPS_TRANSFER
-  if (!root || !isAbsolute(root) || realpathSync(root)!==root || current.size>512n*1024n*1024n)
+  const root = process.env.SPS_TRANSFER
+  if (
+    !root ||
+    !isAbsolute(root) ||
+    realpathSync(root) !== root ||
+    current.size > 512n * 1024n * 1024n
+  )
     throw new ArtifactError('unsafe_file')
-  const dest=join(root,'package-'+fd)
-  let tmp=openSync(dest,'wx',0o600)
+  const dest = join(root, 'package-' + fd)
+  let tmp = openSync(dest, 'wx', 0o600)
   try {
-    const buf=Buffer.allocUnsafe(256*1024)
-    const size=Number(current.size)
-    for(let i=0;i<size;) {
-      const n=readSync(fd,buf,0,Math.min(size-i,buf.length),i)
-      if(!n) throw new ArtifactError('file_changed')
-      for(let written=0;written<n;) written+=writeSync(tmp,buf,written,n-written)
-      i+=n
+    const buf = Buffer.allocUnsafe(256 * 1024)
+    const size = Number(current.size)
+    for (let i = 0; i < size; ) {
+      const n = readSync(fd, buf, 0, Math.min(size - i, buf.length), i)
+      if (!n) throw new ArtifactError('file_changed')
+      for (let written = 0; written < n; ) written += writeSync(tmp, buf, written, n - written)
+      i += n
     }
     fsyncSync(tmp)
     closeFile(tmp)
-    tmp=undefined
-    if(fileVersion(stat(fd))!==fileVersion(current)) throw new ArtifactError('file_changed')
+    tmp = undefined
+    if (fileVersion(stat(fd)) !== fileVersion(current)) throw new ArtifactError('file_changed')
     return await consume(fd)
   } finally {
-    if(tmp!==undefined)closeFile(tmp)
+    if (tmp !== undefined) closeFile(tmp)
     unlinkSync(dest)
   }
 }

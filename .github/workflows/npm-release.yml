@@ -1,0 +1,87 @@
+name: SPS trusted npm release
+run-name: npm ${{ inputs.phase }} from build ${{ inputs.source_run }}
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Successful SPS native run for this main revision
+        type: string
+        required: true
+      phase:
+        description: Publish under next or release-test, or promote verified stable to latest
+        type: choice
+        options: [publish, promote]
+        required: true
+      proof_run:
+        description: Successful public next run before stable, or exact stable run before promotion
+        type: string
+        required: false
+permissions: {}
+concurrency:
+  group: npm-specelys
+  cancel-in-progress: false
+jobs:
+  authorize:
+    if: github.repository == 'miaodongli/Specelys' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Check repository, workflow, commit and all required native test results
+        env:
+          SOURCE_RUN: ${{ inputs.source_run }}
+          PROOF_RUN: ${{ inputs.proof_run }}
+          PHASE: ${{ inputs.phase }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/ci-source.mjs
+  release:
+    needs: authorize
+    runs-on: ubuntu-22.04
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run }}
+          name: main
+          path: dist/
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run }}
+          pattern: runtime-*
+          merge-multiple: true
+          path: dist/
+      - name: Verify the exact tested tarballs and use OIDC without a registry secret
+        env:
+          PHASE: ${{ inputs.phase }}
+        run: |
+          set -euo pipefail
+          node scripts/registry.mjs audit dist
+          tmp="$(mktemp -d)"
+          curl --fail --silent --show-error --proto '=https' https://registry.npmjs.org/npm/-/npm-12.2.3.tgz -o "$tmp/npm.tgz"
+          test "$(openssl dgst -sha512 -binary "$tmp/npm.tgz" | openssl base64 -A)" = 'ovmNRRe76Jvcp1E6iOePQ6H9Zr4XMOrqgfaeGNhtRvP3XSl2Lo/a9C1N5/jRlLLrsqCem/omgGdZHpZ5a6yn1Q=='
+          tar -xzf "$tmp/npm.tgz" -C "$tmp"
+          export SPS_NPM_CLI="$tmp/package/bin/npm-cli.js"
+          node "$SPS_NPM_CLI" --version
+          node scripts/registry.mjs "$PHASE" dist

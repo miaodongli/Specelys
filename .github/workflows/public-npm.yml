@@ -1,0 +1,101 @@
+name: SPS public npm install
+run-name: Verify ${{ inputs.channel }} ${{ inputs.version }} build ${{ inputs.source_run }}
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Successful native build on this main revision
+        required: true
+        type: string
+      channel:
+        description: Install next, the exact stable version, or no tag at all
+        required: true
+        type: choice
+        options: [next, exact, latest]
+      version:
+        description: Exact expected package version
+        required: true
+        type: string
+permissions:
+  actions: read
+  contents: read
+jobs:
+  source:
+    if: github.ref == 'refs/heads/main' && github.repository == 'miaodongli/Specelys'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Require a successful build with three native installations
+        env:
+          PHASE: ${{ inputs.channel }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+          EXPECTED: ${{ inputs.version }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/ci-source.mjs
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: main
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run }}
+          path: dist/
+      - name: Compare all four registry integrity records and tags
+        env:
+          CHECK_TAG: ${{ inputs.channel == 'exact' && 'release-test' || inputs.channel }}
+        run: node scripts/registry.mjs verify dist "$CHECK_TAG"
+  public:
+    needs: source
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-22.04, target: linux-x64}
+          - {os: windows-2025, target: win32-x64}
+          - {os: macos-26, target: darwin-arm64}
+    runs-on: ${{ matrix.os }}
+    name: Public npm install ${{ matrix.target }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: probe-${{ matrix.target }}
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run }}
+          path: probes/
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: acceptance
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run }}
+          path: tests/
+      - name: Create a disposable macOS keychain
+        if: runner.os == 'macOS'
+        env:
+          SPS_CI_HOST: ${{ runner.environment }}
+        run: bash tests/native/ci-keychain.sh
+      - name: Clean install from registry.npmjs.org with no checkout or cached SPS
+        env:
+          SPS_TEST_BROWSER: '1'
+          SPS_CHROMIUM: '1'
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/qa-browser
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+          SPS_TEST_PLUGINS: ${{ github.workspace }}/probes
+          EXPECTED: ${{ inputs.version }}
+          INSTALL: ${{ inputs.channel == 'exact' && inputs.version || inputs.channel }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.66.1
+          node node_modules/playwright/cli.js install --only-shell chromium
+          node -e "require('node:assert').equal(process.platform + '-' + process.arch,process.env.TARGET)"
+          node tests/platform/npm-loopback.mjs --public

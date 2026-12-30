@@ -31,15 +31,19 @@ function keyName(provider) {
   return provider + '.json'
 }
 // Never inherit a Codex home or follow links out of SPS's private Linux directory.
-function checkDirectory(path,create) {
+function checkDirectory(path, create) {
   if (windows) {
     if (!create && !existsSync(path)) return false
-    native.ensurePrivate(path,create)
-  } else if (create) mkdirSync(path, { recursive:true, mode:0o700 })
-  const st=lstatSync(path,{throwIfNoEntry:false})
+    native.ensurePrivate(path, create)
+  } else if (create) mkdirSync(path, { recursive: true, mode: 0o700 })
+  const st = lstatSync(path, { throwIfNoEntry: false })
   if (!st) return false
-  if (!st.isDirectory() || (!windows && (st.uid!==process.getuid() || st.mode & 0o077)) ||
-      realpathSync(path)!==path) throw error(storageProblem)
+  if (
+    !st.isDirectory() ||
+    (!windows && (st.uid !== process.getuid() || st.mode & 0o077)) ||
+    realpathSync(path) !== path
+  )
+    throw error(storageProblem)
   return true
 }
 function privateDir(create = false) {
@@ -49,7 +53,7 @@ function privateDir(create = false) {
   let dir = home
   for (const name of ['.specelys', 'connections']) {
     dir = join(dir, name)
-    if (!checkDirectory(dir,create)) return
+    if (!checkDirectory(dir, create)) return
   }
   return dir
 }
@@ -59,9 +63,15 @@ function privateDir(create = false) {
 function loginId() {
   privateDir()
   const dir = join(process.env.HOME, '.specelys', 'chatgpt')
-  if (!checkDirectory(dir,false)) return
+  if (!checkDirectory(dir, false)) return
   const st = lstatSync(join(dir, 'auth.json'), { bigint: true, throwIfNoEntry: false })
-  if (!st?.isFile() || !st.size || st.nlink !== 1n || (!windows && st.uid !== BigInt(process.getuid()))) return
+  if (
+    !st?.isFile() ||
+    !st.size ||
+    st.nlink !== 1n ||
+    (!windows && st.uid !== BigInt(process.getuid()))
+  )
+    return
   return createHash('sha256')
     .update([st.dev, st.ino, st.ctimeNs, st.mtimeNs].join(':'))
     .digest('hex')
@@ -77,7 +87,7 @@ export function readSecret(provider) {
   }
 }
 function privateJson(path, limit) {
-  if (windows && existsSync(path)) native.ensurePrivate(path,false)
+  if (windows && existsSync(path)) native.ensurePrivate(path, false)
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const st = fstatSync(fd)
@@ -105,13 +115,17 @@ export function connectionNames() {
 // short compare-and-rename transaction is serialized, never the network request.
 export function update(provider, previous, next, guard) {
   const dir = privateDir(true)
-  const lease = native?.lock(join(dir,".writer"))
-  const lock = windows ? undefined : openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
+  const lease = native?.lock(join(dir, '.writer'))
+  const lock = windows
+    ? undefined
+    : openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
   try {
-    const result = !lease && spawnSync('/usr/bin/flock', ['-w', '3', '3'], {
-      stdio: ['ignore', 'ignore', 'ignore', lock],
-      timeout: 4000,
-    })
+    const result =
+      !lease &&
+      spawnSync('/usr/bin/flock', ['-w', '3', '3'], {
+        stdio: ['ignore', 'ignore', 'ignore', lock],
+        timeout: 4000,
+      })
     if (!lease && result.status !== 0) throw error('等待本机连接写入超时，请重试。')
     guard()
     const dest = join(dir, keyName(provider))
@@ -133,17 +147,24 @@ export function update(provider, previous, next, guard) {
         throw e
       }
     }
-    if (lock!==undefined) fsyncSync(lock)
+    if (lock !== undefined) fsyncSync(lock)
   } finally {
     lease?.close()
-    if (lock!==undefined) closeSync(lock)
+    if (lock !== undefined) closeSync(lock)
   }
 }
 
 function dpapi(provider, operation, value) {
   // Only fixed operations and validated provider labels enter PowerShell source.
   keyName(provider)
-  if(windows) return native.protect(Buffer.from(value,'base64'),Buffer.from('specelys/v1/'+provider),operation==='Protect').toString('base64')
+  if (windows)
+    return native
+      .protect(
+        Buffer.from(value, 'base64'),
+        Buffer.from('specelys/v1/' + provider),
+        operation === 'Protect',
+      )
+      .toString('base64')
   const script = [
     '$ErrorActionPreference="Stop"',
     'Add-Type -AssemblyName System.Security',
@@ -175,33 +196,40 @@ function dpapi(provider, operation, value) {
 
 // macOS stores a random wrapping key in the login keychain, so record replacement
 // and rollback still use the same atomic local file transaction as other platforms.
-function keychain(provider,value,encrypt){
+function keychain(provider, value, encrypt) {
   keyName(provider)
-  const dir=privateDir(true)
-  const id=createHash('sha256').update(dir).digest('hex')
-  const lock=native.lock(join(dir,'.keychain-init'))
+  const dir = privateDir(true)
+  const id = createHash('sha256').update(dir).digest('hex')
+  const lock = native.lock(join(dir, '.keychain-init'))
   let key
-  try{
-    key=native.wrappingKey(id,encrypt,randomBytes(32))
-    const aad=Buffer.from('specelys/v1/'+provider)
-    if(encrypt) {
-      const iv=randomBytes(12)
-      const enc=createCipheriv('aes-256-gcm',key,iv)
+  try {
+    key = native.wrappingKey(id, encrypt, randomBytes(32))
+    const aad = Buffer.from('specelys/v1/' + provider)
+    if (encrypt) {
+      const iv = randomBytes(12)
+      const enc = createCipheriv('aes-256-gcm', key, iv)
       enc.setAAD(aad)
-      return Buffer.concat([iv,enc.update(value,'utf8'),enc.final(),enc.getAuthTag()]).toString('base64')
+      return Buffer.concat([iv, enc.update(value, 'utf8'), enc.final(), enc.getAuthTag()]).toString(
+        'base64',
+      )
     }
-    const data=Buffer.from(value,'base64')
-    if (data.length<=28) throw error(storageProblem)
-    const dec=createDecipheriv('aes-256-gcm',key,data.subarray(0,12))
+    const data = Buffer.from(value, 'base64')
+    if (data.length <= 28) throw error(storageProblem)
+    const dec = createDecipheriv('aes-256-gcm', key, data.subarray(0, 12))
     dec.setAAD(aad)
     dec.setAuthTag(data.subarray(-16))
-    return Buffer.concat([dec.update(data.subarray(12,-16)),dec.final()]).toString('utf8')
-  }catch{throw error('无法使用 macOS 登录钥匙串，请检查本机解锁状态。')}
-  finally{key?.fill(0);lock.close()}
+    return Buffer.concat([dec.update(data.subarray(12, -16)), dec.final()]).toString('utf8')
+  } catch {
+    throw error('无法使用 macOS 登录钥匙串，请检查本机解锁状态。')
+  } finally {
+    key?.fill(0)
+    lock.close()
+  }
 }
 export { loginId }
 export function openSecret(record) {
-  if (darwin && record.storage==='keychain')return keychain(record.provider,record.secret,false)
+  if (darwin && record.storage === 'keychain')
+    return keychain(record.provider, record.secret, false)
   if (record.storage === 'dpapi')
     return Buffer.from(dpapi(record.provider, 'Unprotect', record.secret), 'base64').toString(
       'utf8',
@@ -209,7 +237,8 @@ export function openSecret(record) {
   if (record.storage === 'file') return record.secret
   throw error(storageProblem)
 }
-export const supported = (record) => (windows?['dpapi']:darwin?['keychain']:['dpapi','file']).includes(record.storage)
+export const supported = (record) =>
+  (windows ? ['dpapi'] : darwin ? ['keychain'] : ['dpapi', 'file']).includes(record.storage)
 export const plaintext = (record) => record.storage === 'file'
 export function storageMode(previous) {
   if (darwin) return 'keychain'
@@ -219,7 +248,7 @@ export function storageMode(previous) {
   return storage
 }
 export function seal(provider, storage, data) {
-  if (darwin && storage==='keychain') return keychain(provider,data,true)
+  if (darwin && storage === 'keychain') return keychain(provider, data, true)
   if (storage === 'dpapi') return dpapi(provider, 'Protect', Buffer.from(data).toString('base64'))
   if (storage === 'file') return data
   throw error(storageProblem)
@@ -240,8 +269,8 @@ export function privateHome() {
   const home = process.env.HOME
   if (!home || !isAbsolute(home)) throw error(storageProblem)
   const dir = join(home, '.specelys', 'chatgpt')
-  checkDirectory(join(home,'.specelys'),true)
-  checkDirectory(dir,true)
+  checkDirectory(join(home, '.specelys'), true)
+  checkDirectory(dir, true)
   return dir
 }
 export function hasLogin() {

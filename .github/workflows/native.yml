@@ -59,6 +59,14 @@ jobs:
           path: test-plugins/
           if-no-files-found: error
           retention-days: 1
+      - name: Create a disposable macOS keychain
+        if: runner.os == 'macOS'
+        env:
+          SPS_CI_HOST: ${{ runner.environment }}
+        run: bash tests/native/ci-keychain.sh
+      - name: Verify native credential persistence in two clean processes
+        if: runner.os != 'Linux'
+        run: node tests/native/credentials.mjs .
       - name: Verify real CLI and native service
         run: |
           npm ci --no-fund --no-audit
@@ -142,6 +150,7 @@ jobs:
             tests/platform/npm-loopback.mjs
             tests/native/acceptance.mjs
             tests/native/storage.mjs
+            tests/native/ci-keychain.sh
             tests/compact-recovery-browser.mjs
             tests/browser-acceptance.mjs
             tests/browser-driver.mjs
@@ -183,6 +192,11 @@ jobs:
         with:
           name: acceptance
           path: tests/
+      - name: Create a disposable macOS keychain
+        if: runner.os == 'macOS'
+        env:
+          SPS_CI_HOST: ${{ runner.environment }}
+        run: bash tests/native/ci-keychain.sh
       - name: Test installed CLI, clean data and browser
         env:
           SPS_TEST_BROWSER: '1'

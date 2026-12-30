@@ -419,25 +419,38 @@ test('无项目列表和内容指纹的 v1 原有安装记录保持可用，切�
   assert.equal((await run()).status, 200)
   assert.equal((await run({ generation })).status, 409)
 })
-test('离线更新须绑定预检摘要、插件身份和旧代次，拒绝重放并保留原范围', async(t)=>{
-  const {home,url,headers,first,state,id}=await sandbox(t,{absent:true})
-  const newer=makePackage(home,'1.0.1')
-  const post=(q,body)=>fetch(url+'/api/plugins/import?'+new URLSearchParams(q),{
-    method:'POST',headers:{...headers,'Content-Type':'application/gzip'},body})
-  const project=crypto.randomUUID()
-  assert.equal((await post({project,disabled:'true',digest:first.info.sha256},first.bytes)).status,200)
-  const old=await state()
-  const fields={generation:old.generation,plugin:id,digest:newer.info.sha256}
-  for(const bad of [{generation:'0'.repeat(32)},{plugin:'other'},{digest:''},{project},{disabled:'true'}]){
-    assert.equal((await post({...fields,...bad},newer.bytes)).status,409)
-    assert.equal((await state()).generation,old.generation)
+test('离线更新须绑定预检摘要、插件身份和旧代次，拒绝重放并保留原范围', async (t) => {
+  const { home, url, headers, first, state, id } = await sandbox(t, { absent: true })
+  const newer = makePackage(home, '1.0.1')
+  const post = (q, body) =>
+    fetch(url + '/api/plugins/import?' + new URLSearchParams(q), {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/gzip' },
+      body,
+    })
+  const project = crypto.randomUUID()
+  assert.equal(
+    (await post({ project, disabled: 'true', digest: first.info.sha256 }, first.bytes)).status,
+    200,
+  )
+  const old = await state()
+  const fields = { generation: old.generation, plugin: id, digest: newer.info.sha256 }
+  for (const bad of [
+    { generation: '0'.repeat(32) },
+    { plugin: 'other' },
+    { digest: '' },
+    { project },
+    { disabled: 'true' },
+  ]) {
+    assert.equal((await post({ ...fields, ...bad }, newer.bytes)).status, 409)
+    assert.equal((await state()).generation, old.generation)
   }
-  assert.equal((await post(fields,newer.bytes)).status,200)
-  const changed=await state()
-  assert.equal(changed.installedVersion,'1.0.1')
-  assert.deepEqual(changed.projects,[project])
-  assert.equal(changed.enabled,false)
-  assert.notEqual(changed.generation,old.generation)
-  assert.equal((await post(fields,newer.bytes)).status,409)
-  assert.equal((await state()).generation,changed.generation)
+  assert.equal((await post(fields, newer.bytes)).status, 200)
+  const changed = await state()
+  assert.equal(changed.installedVersion, '1.0.1')
+  assert.deepEqual(changed.projects, [project])
+  assert.equal(changed.enabled, false)
+  assert.notEqual(changed.generation, old.generation)
+  assert.equal((await post(fields, newer.bytes)).status, 409)
+  assert.equal((await state()).generation, changed.generation)
 })

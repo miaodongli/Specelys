@@ -92,8 +92,14 @@ export class CodexThread {
       model: config.model,
       ephemeral: true,
       cwd,
-      ...(isolated ? { isolatedDynamicTools:true, environments:[],
-        baseInstructions:'You are the local Specelys research assistant. Use only user-authorized tools supplied by this host. Keep scientific originals private.' } : {}),
+      ...(isolated
+        ? {
+            isolatedDynamicTools: true,
+            environments: [],
+            baseInstructions:
+              'You are the local Specelys research assistant. Use only user-authorized tools supplied by this host. Keep scientific originals private.',
+          }
+        : {}),
 
       developerInstructions: instructions,
       dynamicTools: dynamicTools(tools),
@@ -102,9 +108,9 @@ export class CodexThread {
       thread.modelProvider !== modelProvider ||
       !thread.thread?.id ||
       (thread.cwd != null && thread.cwd !== cwd) ||
-      (isolated && thread.isolatedDynamicTools!==true) ||
+      (isolated && thread.isolatedDynamicTools !== true) ||
       (config.model && thread.model !== config.model) ||
-      thread.sandbox?.type !== (isolated?'readOnly':'workspaceWrite') ||
+      thread.sandbox?.type !== (isolated ? 'readOnly' : 'workspaceWrite') ||
       thread.sandbox.networkAccess !== false
     ) {
       throw new PublicError('未能核实模型或工作区权限，本轮未发送。')

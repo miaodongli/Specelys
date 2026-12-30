@@ -6,7 +6,11 @@ import { host } from './target.mjs'
 import { nativeRoot } from './distribution.mjs'
 export const windows = host.os === 'win32'
 export const darwin = host.os === 'darwin'
-export const native = host.native ?
-  createRequire(import.meta.url)(join(nativeRoot,'bin','sps-native.node')) : null
+export const native = host.native
+  ? createRequire(import.meta.url)(join(nativeRoot, 'bin', 'sps-native.node'))
+  : null
 export const winName = (part) =>
-  !(/[<>:"\\|?*\x00-\x1f]|[. ]$/.test(part) || /^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)/i.test(part))
+  !(
+    /[<>:"\\|?*\x00-\x1f]|[. ]$/.test(part) ||
+    /^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)/i.test(part)
+  )

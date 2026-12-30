@@ -70,8 +70,8 @@ export async function registry(
 ): Promise<Plugin[]> {
   const params = new URLSearchParams()
   if (replace) {
-    params.set('plugin',replace.plugin)
-    params.set('generation',replace.generation)
+    params.set('plugin', replace.plugin)
+    params.set('generation', replace.generation)
   }
   if (project) params.set('project', project)
   if (disabled) params.set('disabled', 'true')
@@ -197,8 +197,13 @@ export function usePlugins() {
       digest?: string,
       disabled?: boolean,
     ) => change(id, action, project, digest, disabled),
-    onImport: (f: File, project?: string, digest?: string, disabled?: boolean,replace?: Replacement) =>
-      change(replace?.plugin ?? f.name, f, project, digest, disabled,replace),
+    onImport: (
+      f: File,
+      project?: string,
+      digest?: string,
+      disabled?: boolean,
+      replace?: Replacement,
+    ) => change(replace?.plugin ?? f.name, f, project, digest, disabled, replace),
     async changed() {
       await refresh()
       channel.current?.postMessage('refresh')

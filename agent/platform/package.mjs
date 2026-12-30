@@ -21,7 +21,11 @@ export const version = lock.version
 export const loginConstraint = lock.compatibility.loginConstraint
 export const roles = Object.freeze(lock.roles)
 const required = [
-  'entrypoint', 'metadata', 'search', 'execServer', 'codeHost',
+  'entrypoint',
+  'metadata',
+  'search',
+  'execServer',
+  'codeHost',
   ...(host.os === 'darwin' ? [] : ['sandbox']),
   ...(host.os === 'win32' ? ['runner'] : []),
 ]
@@ -102,10 +106,9 @@ export function verifyRuntime(root, info) {
     meta.target !== info.target ||
     meta.variant !== info.variant ||
     (host.os === 'linux' && meta.resourcesDir + '/bwrap' !== info.roles.sandbox) ||
-    (host.os === 'win32' && (
-      meta.resourcesDir + '/codex-windows-sandbox-setup.exe' !== info.roles.sandbox ||
-      meta.resourcesDir + '/codex-command-runner.exe' !== info.roles.runner
-    )) ||
+    (host.os === 'win32' &&
+      (meta.resourcesDir + '/codex-windows-sandbox-setup.exe' !== info.roles.sandbox ||
+        meta.resourcesDir + '/codex-command-runner.exe' !== info.roles.runner)) ||
     meta.pathDir + (host.os === 'win32' ? '/rg.exe' : '/rg') !== info.roles.search
   )
     throw Error('运行时元数据与清单不符')

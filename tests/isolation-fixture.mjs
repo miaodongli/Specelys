@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID, createHash } from 'node:crypto'
 import { once } from 'node:events'
+import { createRequire } from 'node:module'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -96,7 +97,13 @@ export async function sandbox(
   const first = makePackage(home, '1.0.0', custom)
   first.publish()
   const command = resolve(process.env.SPS_CLI || join(root, 'bin/sps.mjs'))
-  const bin = dirname(realpathSync(command))
+  const entry = realpathSync(command)
+  const bin = dirname(entry)
+  const local = createRequire(entry)
+  const pkg = local('../package.json')
+  const distribution = pkg.optionalDependencies?.['specelys-linux-x64']
+    ? dirname(local.resolve('specelys-linux-x64/package.json'))
+    : dirname(bin)
   const env = {
     PATH: dirname(process.execPath) + ':/usr/bin:/bin',
     HOME: home,
@@ -105,13 +112,16 @@ export async function sandbox(
     SPS_WEB_ROOT: resolve(bin, '../web-dist'),
     SPS_TEST_RESPONSES_URL: 'http://127.0.0.1:1',
   }
+  if (direct && !noSandbox) env.SPS_VENDOR = join(distribution, 'vendor')
   if (noSandbox) {
     env.SPS_WEB_ROOT = join(home, 'web-dist')
     mkdirSync(env.SPS_WEB_ROOT)
     writeFileSync(join(env.SPS_WEB_ROOT, 'index.html'), '')
   }
   prepare?.({ home, work, plugin, env })
-  const server = process.env.SPS_TEST_SERVER || ((direct || noSandbox) && join(bin, 'sps-server'))
+  const server =
+    process.env.SPS_TEST_SERVER ||
+    ((direct || noSandbox) && join(distribution, 'bin', 'sps-server'))
   async function start() {
     child = spawn(server ? resolve(server) : command, server ? [] : ['web', '--no-open'], {
       cwd: home,

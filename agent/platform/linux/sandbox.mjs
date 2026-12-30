@@ -45,8 +45,10 @@ export function spawnIsolated({
     // On Linux without the pinned-fd optimization the nested launcher
     // resolves argv[0] through PATH. All helper aliases name the same
     // digest-verified App Server and cannot be replaced from /work.
-    ...['codex-linux-sandbox','apply_patch','applypatch'].flatMap(name=>[
-      '--symlink','/opt/runtime/'+roles.entrypoint,'/opt/helpers/'+name,
+    ...['codex-linux-sandbox', 'apply_patch', 'applypatch'].flatMap((name) => [
+      '--symlink',
+      '/opt/runtime/' + roles.entrypoint,
+      '/opt/helpers/' + name,
     ]),
     '--ro-bind',
     catalog,
@@ -87,7 +89,8 @@ export function spawnIsolated({
     ...(workFd == null ? ['--tmpfs', '/work'] : ['--bind-fd', '3', '/work']),
     '--tmpfs',
     '/home/sps',
-    '--tmpfs', '/private',
+    '--tmpfs',
+    '/private',
     ...(account ? ['--bind', privateHome(), '/private/account'] : ['--dir', '/private/account']),
     '--chdir',
     '/work',

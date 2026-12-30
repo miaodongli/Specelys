@@ -35,6 +35,31 @@ for (const name of packages) {
   const record = JSON.parse(readFileSync(join(root, name + '.json'), 'utf8'))
   const m = record.manifest
   assert.equal(record.commit, revision)
+  assert.equal(record.builder.core, '0.180.0')
+  assert.match(record.builder.node, /^v\d+\.\d+\.\d+$/)
+  assert.equal(record.builder.host, name === 'specelys' ? 'linux-x64' : name.slice(9))
+  assert.equal(record.files.length, record.entryCount)
+  const entries = new Set(record.files.map((f) => f.path))
+  for (const file of ['package.json', 'LICENSE']) assert(entries.has(file))
+  if (name === 'specelys') {
+    for (const file of ['bin/sps.mjs', 'README.md', 'WEB-NOTICES.md', 'web-dist/index.html'])
+      assert(entries.has(file), file)
+  } else {
+    for (const file of [
+      'vendor/licenses/NOTICE',
+      'vendor/licenses/LICENSE',
+      'RUST-NOTICES.txt',
+      'vendor/runtime-lock.json',
+    ])
+      assert(entries.has(file), file)
+  }
+  for (const file of entries)
+    assert(
+      !/(^|\/)(?:[.]|node_modules|sdk|docs|tests|examples|AGENTS\.md|.*\.(?:log|sqlite|db|tgz)$)/.test(
+        file,
+      ),
+      file,
+    )
   assert.equal(m.version, version)
   assert.equal(m.name, name)
   assert.equal(m.license, 'Apache-2.0')

@@ -18,7 +18,8 @@ export function runtimeLock(target = host) {
   return { ...common, ...archives[target.id] }
 }
 export const lock = runtimeLock()
-const reinstall = '请使用 npm install -g specelys@' + manifest.version + ' --include=optional 重新安装。'
+const reinstall =
+  '请使用 npm install -g specelys@' + manifest.version + ' --include=optional 重新安装。'
 function regular(path) {
   const entry = lstatSync(path)
   if (!entry.isFile() || realpathSync.native(path) !== resolve(path)) throw Error('文件路径不安全')
@@ -39,9 +40,14 @@ function installedRoot() {
     try {
       const data = regular(join(dir, 'package.json'))
       const pkg = JSON.parse(data)
-      if (pkg.name !== host.package || pkg.version !== manifest.version ||
-          pkg.os?.[0] !== host.os || pkg.cpu?.[0] !== host.cpu ||
-          sum(data) !== expected) throw Error()
+      if (
+        pkg.name !== host.package ||
+        pkg.version !== manifest.version ||
+        pkg.os?.[0] !== host.os ||
+        pkg.cpu?.[0] !== host.cpu ||
+        sum(data) !== expected
+      )
+        throw Error()
       for (const name of [host.backend, ...(host.native ? ['sps-native.node'] : [])]) {
         if (sum(regular(join(dir, 'bin', name))) !== pkg.spsBinaries?.[name]) throw Error()
       }
