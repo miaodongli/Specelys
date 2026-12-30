@@ -237,6 +237,7 @@ impl Manifest {
 }
 pub(crate) fn recover() {
     if let Ok(base) = root(false) {
+        files::recover_exchange(&base);
         scratch::recover(&base, scratch::PACKAGE);
     }
 }
@@ -649,6 +650,25 @@ fn save_state(dir: &Path, rec: &Installed) -> Result<()> {
     Ok(())
 }
 
+// Tar member names must stay unambiguous on case-insensitive volumes too.
+fn portable_path(name: &str) -> bool {
+    name.trim_end_matches('/').split(['/', '\\']).all(|part| {
+        let key = part.split('.').next().unwrap_or("").to_ascii_lowercase();
+        !part.is_empty()
+            && !part.ends_with(['.', ' '])
+            && !part
+                .chars()
+                .any(|c| c.is_control() || "<>:\"|?*".contains(c))
+            && !matches!(
+                key.as_str(),
+                "con" | "prn" | "aux" | "nul" | "conin$" | "conout$"
+            )
+            && !(key.len() == 4
+                && (key.starts_with("com") || key.starts_with("lpt"))
+                && key.as_bytes()[3].is_ascii_digit())
+            && !part.eq_ignore_ascii_case(MARKER)
+    })
+}
 fn extract(bytes: &[u8], dir: &Path) -> Result<()> {
     let mut archive = tar::Archive::new(GzDecoder::new(bytes));
     let mut remaining = 1u64 << 30;
@@ -658,6 +678,7 @@ fn extract(bytes: &[u8], dir: &Path) -> Result<()> {
         if i >= 100_000
             || name.as_os_str().is_empty()
             || name.starts_with(MARKER)
+            || name.to_str().is_none_or(|n| !portable_path(n))
             || !name.components().all(|c| matches!(c, Component::Normal(_)))
         {
             return Err(PACKAGE);
@@ -680,6 +701,9 @@ fn extract(bytes: &[u8], dir: &Path) -> Result<()> {
         fs::create_dir_all(path.parent().ok_or(PACKAGE)?).map_err(|_| IO)?;
         // Executability is encoded by the portable tar manifest.
         let executable = file.header().mode().map_err(|_| PACKAGE)? & 0o111 != 0;
+        if name == Path::new("run") && !executable {
+            return Err(PACKAGE);
+        }
         let mut sink = files::create_private(&path, executable).map_err(|_| IO)?;
         if io::copy(&mut file, &mut sink).map_err(|_| IO)? != size {
             return Err(PACKAGE);

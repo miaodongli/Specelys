@@ -406,3 +406,6 @@ export function guardEnvironment(ws, parts, markers) {
     }
   }
 }
+
+// The server duplicates this pinned descriptor directly via procfs.
+export const transferPackage = (fd, _stat, consume) => consume(fd)

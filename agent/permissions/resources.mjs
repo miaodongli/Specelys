@@ -126,7 +126,7 @@ export async function withPackage({ target, name, stamp }, fn) {
     try {
       files.verifyFile(ws, name, file)
       if (fileVersion(file.current) !== stamp) throw fault('file_changed')
-      return await fn(file.fd)
+      return await files.transferPackage(file.fd, file.current, fn)
     } finally {
       files.release(file.fd)
     }

@@ -828,42 +828,43 @@ mod tests {
     // This child never launches an agent or accesses the network or real credentials.
     // The turn counter and steering text exercise the bridge lifetime and routing.
     fn fixture(pool: &Pool, id: &str, chatgpt: bool) {
-        let mut cmd = tokio::process::Command::new("python3");
-        cmd.env_clear().args([
-            "-I",
-            "-u",
-            "-c",
-            r#"
-import json,sys
-turn = 0
-for line in sys.stdin:
-    event = json.loads(line)
-    kind = event['kind']
-    if kind == 'account':
-        print(json.dumps(dict(kind='account',loggedIn=False,secret='not public')))
-    if kind == 'turn':
-        if 'prepare' in event:
-            import time
-            print(json.dumps(dict(kind='workspace', active=True)))
-            if event['prepare']=='broken': sys.exit(1)
-            if event['prepare']=='slow': time.sleep(.75)
-            print(json.dumps(dict(kind='workspace', active=False)))
-            print(json.dumps(dict(kind='answer', text='done')))
-            continue
-        turn += 1
-        label = event['session']
-        text = ''
-        print(json.dumps(dict(kind='progress', text='running')))
-        print(json.dumps(dict(kind='call', tool='plugin_discover', args={}, id=label)))
-    if kind == 'steer':
-        text = event['text']
-        print(json.dumps(dict(kind='steered', id=event['id'], ok=True)))
-    if kind == 'report':
-        assert event['id'] == label
-        print(json.dumps(dict(kind='delta', text=text)))
-        print(json.dumps(dict(kind='answer', text=text + str(turn))))
+        let mut cmd = tokio::process::Command::new("node");
+        cmd.env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .args([
+                "-e",
+                r#"
+const send = value => console.log(JSON.stringify(value))
+let turn = 0, label, text
+require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+  const event = JSON.parse(line)
+  switch(event.kind) {
+    case 'account':return send({kind:'account', loggedIn:false,secret:'not public'})
+    case 'turn':
+      if ('prepare' in event) {
+        send({kind:'workspace',active:true})
+        if(event.prepare==='broken')process.exit(1)
+        return setTimeout(()=>{
+          send({kind:'workspace',active:false})
+          send({kind:'answer',text:'done'})
+        },event.prepare==='slow'?750:0)
+      }
+      turn++
+      label=event.session
+      text=''
+      send({kind:'progress',text:'running'})
+      return send({kind:'call',tool:'plugin_discover',args:{},id:label})
+    case 'steer':
+      text=event.text
+      return send({kind:'steered',id:event.id,ok:true})
+    case 'report':
+      require('node:assert/strict').equal(event.id,label)
+      send({kind:'delta',text})
+      return send({kind:'answer',text:text+turn})
+  }
+})
 "#,
-        ]);
+            ]);
         let mut lease = Lease::acquire(pool, id, chatgpt).unwrap();
         lease.bridge = Some(Box::new(Bridge::connect(
             BridgeProcess::spawn(cmd).unwrap(),

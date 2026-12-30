@@ -32,12 +32,19 @@ fn sandbox() -> io::Result<PathBuf> {
     use std::sync::Mutex;
     static VERIFIED: Mutex<Option<Verified>> = Mutex::new(None);
 
-    let root = env::var_os("SPS_WEB_ROOT").ok_or(io::ErrorKind::NotFound)?;
-    let vendor = Path::new(&root)
-        .parent()
-        .ok_or(io::ErrorKind::NotFound)?
-        .canonicalize()?
-        .join("vendor");
+    let vendor = match env::var_os("SPS_VENDOR") {
+        Some(path) => PathBuf::from(path).canonicalize()?,
+        #[cfg(test)]
+        None => Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../vendor")
+            .canonicalize()?,
+        #[cfg(not(test))]
+        None => PathBuf::from(env::var_os("SPS_WEB_ROOT").ok_or(io::ErrorKind::NotFound)?)
+            .parent()
+            .ok_or(io::ErrorKind::NotFound)?
+            .canonicalize()?
+            .join("vendor"),
+    };
     let invalid = || io::Error::from(io::ErrorKind::InvalidData);
     let lock = super::files::read_file(&vendor.join("runtime-lock.json"), 256 << 10)
         .ok_or_else(invalid)?;

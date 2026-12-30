@@ -216,7 +216,7 @@ fn authorized(plugin: &str, generation: &str, scope: &Scope) -> Result<(String, 
     Ok((descriptor.digest, guard))
 }
 fn sync(dir: &Path) -> Result<()> {
-    File::open(dir).and_then(|f| f.sync_all()).map_err(|_| IO)
+    files::sync_dir(dir).map_err(|_| IO)
 }
 fn publish(dir: &Path, to: &Path, data: &[u8]) -> Result<()> {
     let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|_| IO)?;
@@ -536,15 +536,15 @@ mod tests {
     }
     #[test]
     fn large_opaque_body_stays_private_and_out_of_the_index() {
-        use std::os::unix::fs::PermissionsExt;
         let temp = tempfile::tempdir().unwrap();
-        let d = temp.path();
+        let private = temp.path().join("private");
+        files::private_dir(&private).unwrap();
+        let d = private.as_path();
         let mut payload = vec![0x9a; 8 * 1024 * 1024];
         let marker = b"PRIVATE_EDIT_191";
         payload[..marker.len()].copy_from_slice(marker);
         let first = push(d, None, &payload).unwrap();
-        let permissions = fs::metadata(first.path(d)).unwrap().permissions().mode();
-        assert_eq!(permissions & 0o077, 0);
+        assert!(files::private_file(&first.path(d)));
         assert_eq!(first.body(d).unwrap(), payload);
         let index = fs::read_to_string(path(d, ID, 1)).unwrap();
         assert!(!index.contains("PRIVATE_EDIT_191"));

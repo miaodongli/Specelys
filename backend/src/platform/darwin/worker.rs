@@ -1,0 +1,137 @@
+//! Darwin worker. Seatbelt enforces a default-deny profile even for native code.
+//! Parameters are supplied with -D and never interpolated into a profile.
+use super::{
+    files,
+    scratch::{self, Scratch},
+};
+use std::{
+    ffi::OsStr,
+    fs::{File, OpenOptions},
+    io,
+    os::unix::{
+        fs::{MetadataExt, OpenOptionsExt},
+        process::CommandExt,
+    },
+    path::{Path, PathBuf},
+    process::{Child, Command, ExitStatus, Stdio},
+};
+const PROFILE: &str = r#"(version 1)
+(deny default)
+(allow process-exec (literal (param "ENTRY")) (literal "/bin/sh") (subpath "/bin"))
+(allow process-fork)
+(deny process-info* (target others))
+(allow signal (target self))
+(allow sysctl-read)
+(allow file-read-metadata)
+(allow file-read* file-map-executable (subpath "/System") (subpath "/usr/lib")
+  (subpath "/usr/share") (subpath "/bin") (subpath (param "PLUGIN")))
+(allow file-read* (literal "/dev/urandom") (literal "/dev/random"))
+(allow file-read* file-write* (literal "/dev/null") (subpath (param "JOB")))
+(deny network*)
+"#;
+
+pub(crate) struct Workspace {
+    private: Scratch,
+    job: PathBuf,
+}
+impl Workspace {
+    pub(crate) fn create() -> io::Result<Self> {
+        let private = Scratch::new(&scratch::job_base()?, scratch::JOB)?;
+        let job = private.path().join("job");
+        files::private_dir(&job)?;
+        files::private_dir(&job.join("home"))?;
+        files::private_dir(&job.join("tmp"))?;
+        Ok(Self { private, job })
+    }
+    pub(crate) fn path(&self) -> &Path {
+        &self.job
+    }
+    pub(crate) fn close(self) -> io::Result<()> {
+        self.private.close()
+    }
+    pub(crate) fn start(&self, plugin: &Path, args: &[impl AsRef<OsStr>]) -> io::Result<Worker> {
+        let entry = plugin.join("run");
+        if entry.canonicalize()? != entry
+            || !files::executable(&entry)
+            || self.job.canonicalize()? != self.job
+        {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let mut cmd = Command::new("/usr/bin/sandbox-exec");
+        cmd.env_clear()
+            .current_dir(&self.job)
+            .env("HOME", self.job.join("home"))
+            .env("TMPDIR", self.job.join("tmp"))
+            .env("PATH", "/bin")
+            .env("LANG", "en_US.UTF-8")
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .env("PYTHONUTF8", "1")
+            .arg("-D")
+            .arg(format!("PLUGIN={}", plugin.display()))
+            .arg("-D")
+            .arg(format!("JOB={}", self.job.display()))
+            .arg("-D")
+            .arg(format!("ENTRY={}", entry.display()))
+            .args(["-p", PROFILE])
+            .arg(entry)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0);
+        // SAFETY: setrlimit is async-signal-safe, no heap allocations in child.
+        unsafe {
+            cmd.pre_exec(|| {
+                for (r, n) in [(libc::RLIMIT_CORE, 0), (libc::RLIMIT_FSIZE, 1 << 30)] {
+                    if libc::setrlimit(
+                        r,
+                        &libc::rlimit {
+                            rlim_cur: n,
+                            rlim_max: n,
+                        },
+                    ) != 0
+                    {
+                        return Err(io::Error::last_os_error());
+                    }
+                }
+                Ok(())
+            });
+        }
+        Ok(Worker(cmd.spawn()?))
+    }
+}
+pub(crate) fn open_output(path: &Path) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    let m = file.metadata()?;
+    if !m.is_file() || m.nlink() != 1 || m.len() > 1 << 30 {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(file)
+}
+pub(crate) struct Worker(Child);
+pub(crate) struct Receipt {
+    pub status: ExitStatus,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+impl Worker {
+    pub(crate) fn poll(&mut self) -> io::Result<Option<Receipt>> {
+        Ok(self.0.try_wait()?.map(|status| Receipt {
+            status,
+            stdout: vec![],
+            stderr: vec![],
+        }))
+    }
+}
+impl Drop for Worker {
+    fn drop(&mut self) {
+        // SAFETY: signal the process group created for this invocation alone.
+        unsafe {
+            libc::kill(-(self.0.id() as libc::pid_t), libc::SIGKILL);
+        }
+        let _ = self.0.wait();
+    }
+}

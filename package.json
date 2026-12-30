@@ -1,6 +1,6 @@
 {
   "name": "specelys",
-  "version": "0.19.2-local.1",
+  "version": "0.20.0-rc.1",
   "private": true,
   "license": "Apache-2.0",
   "description": "SPS 本机科研工作台 · 项目、对话与独立插件",
@@ -17,25 +17,22 @@
     "agent/input-types.json",
     "vendor/runtime-lock.json",
     "vendor/licenses",
-    "vendor/codex"
+    "vendor/codex",
+    "agent/platform/archives.json",
+    "bin/sps-server.exe",
+    "bin/sps-native.node"
   ],
   "engines": {
     "node": ">=22.18"
   },
-  "os": [
-    "linux"
-  ],
-  "cpu": [
-    "x64"
-  ],
   "scripts": {
     "build:web": "tsc -p web && vite build web --outDir ../web-dist --emptyOutDir",
     "build:backend": "node scripts/build-backend.mjs",
     "build": "npm run build:web && npm run build:backend",
     "test": "node --test tests/*.test.mjs",
     "prepack": "npm run verify:runtime && npm run build",
-    "prepare:runtime": "node scripts/runtime.mjs restore",
-    "verify:runtime": "node scripts/runtime.mjs integrity",
+    "prepare:runtime": "node scripts/prepare-host.mjs restore",
+    "verify:runtime": "node scripts/prepare-host.mjs integrity",
     "core:status": "node scripts/runtime.mjs status",
     "core:check": "node scripts/runtime.mjs check",
     "core:prepare": "node scripts/runtime.mjs prepare",
@@ -44,7 +41,10 @@
     "core:rollback": "node scripts/runtime.mjs rollback",
     "core:recover": "node scripts/runtime.mjs recover",
     "check:boundaries": "node scripts/boundaries.mjs",
-    "core:rehearse": "node scripts/core/rehearse.mjs"
+    "core:rehearse": "node scripts/core/rehearse.mjs",
+    "pack:platform": "node scripts/distribution.mjs platform",
+    "pack:main": "node scripts/distribution.mjs main",
+    "test:distribution": "node tests/platform/npm-loopback.mjs"
   },
   "devDependencies": {
     "@phosphor-icons/react": "2.1.10",

@@ -51,3 +51,25 @@ __pycache__/
 
 # 本机 Core 候选、校验缓存与回退槽。发行内容由 package.json 单独列出。
 /.sps-core/
+
+# 本机协作约定与临时发行内容
+AGENTS.md
+/docs/architecture/decoupling.md
+/docs/agent-entry.png
+/docs/agent-*.md
+/docs/agent-*.png
+/docs/first-overlay.*
+/docs/workbench-*.md
+/docs/README.md
+venv/
+env/
+virtualenv/
+__pypackages__/
+*.py[cod]
+.npm/
+.pnpm-store/
+.idea/
+.vscode/
+/bin/sps-server.exe
+/bin/sps-native.node
+/dist/

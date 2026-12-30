@@ -13,15 +13,18 @@ import {
   readdirSync,
 } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { lock, vendor } from './distribution.mjs'
 import { host } from './target.mjs'
-import lock from '../../vendor/runtime-lock.json' with { type: 'json' }
 
-export const bundleRoot = fileURLToPath(new URL('../../vendor/' + host.runtime, import.meta.url))
+export const bundleRoot = join(vendor, host.runtime)
 export const version = lock.version
 export const loginConstraint = lock.compatibility.loginConstraint
 export const roles = Object.freeze(lock.roles)
-const required = ['entrypoint', 'metadata', 'search', 'sandbox', 'execServer', 'codeHost']
+const required = [
+  'entrypoint', 'metadata', 'search', 'execServer', 'codeHost',
+  ...(host.os === 'darwin' ? [] : ['sandbox']),
+  ...(host.os === 'win32' ? ['runner'] : []),
+]
 export function layout(info) {
   if (!['flag', 'config'].includes(info.compatibility?.loginConstraint))
     throw Error('缺少可核验的登录限制')
@@ -98,8 +101,12 @@ export function verifyRuntime(root, info) {
     meta.version !== info.version ||
     meta.target !== info.target ||
     meta.variant !== info.variant ||
-    meta.resourcesDir + '/bwrap' !== info.roles.sandbox ||
-    meta.pathDir + '/rg' !== info.roles.search
+    (host.os === 'linux' && meta.resourcesDir + '/bwrap' !== info.roles.sandbox) ||
+    (host.os === 'win32' && (
+      meta.resourcesDir + '/codex-windows-sandbox-setup.exe' !== info.roles.sandbox ||
+      meta.resourcesDir + '/codex-command-runner.exe' !== info.roles.runner
+    )) ||
+    meta.pathDir + (host.os === 'win32' ? '/rg.exe' : '/rg') !== info.roles.search
   )
     throw Error('运行时元数据与清单不符')
 }

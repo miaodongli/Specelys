@@ -9,6 +9,9 @@ use std::{
 };
 use tempfile::TempDir;
 
+pub(crate) fn job_base() -> io::Result<std::path::PathBuf> {
+    std::env::temp_dir().canonicalize()
+}
 pub(crate) const PACKAGE: &str = ".stage-sps-v1-";
 pub(crate) const JOB: &str = "sps-plugin-";
 const RECEIPT: &str = ".sps-temporary-v1";

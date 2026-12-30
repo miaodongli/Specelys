@@ -4,7 +4,7 @@ import { vault } from '../platform/index.mjs'
 import { Runtime, PublicError, loginError, apiReasoning, version } from './runtime.mjs'
 import { isCustom, validModelId } from '../providers.mjs'
 
-import lock from '../../vendor/runtime-lock.json' with { type: 'json' }
+import { lock } from '../platform/distribution.mjs'
 const ttlMs = 300_000 // codex-rs/models-manager/src/manager.rs DEFAULT_MODEL_CACHE_TTL
 const snapshot = lock.offlineModels
 

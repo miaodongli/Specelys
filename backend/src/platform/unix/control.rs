@@ -39,7 +39,8 @@ impl ControlListener {
     // Called only after exclusive TCP bind. A leftover socket for this port
     // can then be reclaimed after a crash, without probing any other service.
     pub fn bind(port: u16) -> io::Result<Self> {
-        let uid = fs::metadata("/proc/self")?.uid();
+        // SAFETY: geteuid has no preconditions.
+        let uid = unsafe { libc::geteuid() };
         let dir = PathBuf::from(format!("/tmp/specelys-{uid}"));
         match fs::DirBuilder::new().mode(0o700).create(&dir) {
             Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),

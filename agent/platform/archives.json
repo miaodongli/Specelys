@@ -1,0 +1,54 @@
+{
+  "version": "0.180.0",
+  "commit": "cc8ab2ea5654c15673ca3095fee461c88429a0c3",
+  "darwin-arm64": {
+    "platform": "darwin-arm64",
+    "target": "aarch64-apple-darwin",
+    "archive": {
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-app-server-package-aarch64-apple-darwin.tar.zst",
+      "bytes": 99338837,
+      "sha256": "348ecb62741686378aadb4ba610b264d6c29a9bacf0eb02108249e6a74497ecd"
+    },
+    "roles": {
+      "entrypoint": "bin/codex-app-server",
+      "codeHost": "bin/codex-code-mode-host",
+      "execServer": "bin/codex-exec-server",
+      "metadata": "codex-package.json",
+      "search": "codex-path/rg"
+    },
+    "files": {
+      "bin/codex-app-server": "8144612c4c284301bc974923af803078b97d13a98a84ae0c326e2bd34752ed89",
+      "bin/codex-code-mode-host": "747221066ae7e312c070a886ab71ae097c809a709d8701b2d69cafe2398b0df4",
+      "bin/codex-exec-server": "ea462c3e9312c0206493fbc0f84b38df290192cb4da8303c9e298335b1ab5688",
+      "codex-package.json": "21f30809b2ec5cafe626bf4ca74303e402818851b6049099510a3cef929efd33",
+      "codex-path/rg": "0ae3c100a34a2038f67ea4d9d28c7a4c545b35f64f3d3cb7446398b5dc1c7d71"
+    }
+  },
+  "win32-x64": {
+    "platform": "win32-x64",
+    "target": "x86_64-pc-windows-msvc",
+    "archive": {
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-app-server-package-x86_64-pc-windows-msvc.tar.zst",
+      "bytes": 124511597,
+      "sha256": "805ba31f9ec84296d9d7e697d06fef5dc842c4c3e68ca0a5a8e435e95585b20f"
+    },
+    "roles": {
+      "entrypoint": "bin/codex-app-server.exe",
+      "codeHost": "bin/codex-code-mode-host.exe",
+      "execServer": "bin/codex-exec-server.exe",
+      "metadata": "codex-package.json",
+      "search": "codex-path/rg.exe",
+      "runner": "codex-resources/codex-command-runner.exe",
+      "sandbox": "codex-resources/codex-windows-sandbox-setup.exe"
+    },
+    "files": {
+      "bin/codex-app-server.exe": "18a9ac0a102050885511ed79ddf52617c18343a04a10887230f542ab410a4ccc",
+      "bin/codex-code-mode-host.exe": "117cfe4509a3f0510c40962d47e8032203caf97e3406a9d516306e92118e8936",
+      "bin/codex-exec-server.exe": "967a30b8c39b06985e5b2526dc14f6b2f4c53570bfb7f2cda7e100798ff74734",
+      "codex-package.json": "61dc93bc6898fe0d1b53e64952963cc7a786a1d6d618ab8c55f1932d7b1d5caf",
+      "codex-path/rg.exe": "a140ac0ec5346e6aa59e13bdb09f001237632bafcede54c13b885e08efcecf64",
+      "codex-resources/codex-command-runner.exe": "5433b855171d9ee40a76636640fb85a8f036617b63326abfee1a0ad0278a8039",
+      "codex-resources/codex-windows-sandbox-setup.exe": "21a047337c2225f5918a37814502984e69df983a3882f740da3787b9a381ca5d"
+    }
+  }
+}

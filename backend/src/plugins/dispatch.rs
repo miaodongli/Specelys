@@ -12,7 +12,7 @@ impl Stage {
         let m = &self.manifest;
         json!({"id":m.id,"name":m.name,"version":m.version,"author":m.author,
            "permissions":m.permissions,"digest":self.digest,
-           "operations":m.operations.len(),"protocol":1,"platform":"linux-x64"})
+           "operations":m.operations.len(),"protocol":1,"platform":crate::platform::ID})
     }
 }
 

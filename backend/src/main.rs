@@ -42,7 +42,7 @@ async fn main() -> io::Result<()> {
         result => result?,
     };
     plugins::recover();
-    scratch::recover(&env::temp_dir(), scratch::JOB);
+    scratch::recover(&scratch::job_base()?, scratch::JOB);
     let address = listener.local_addr()?;
     let control = lifecycle::Control::bind(address.port())?;
     let life = lifecycle::Lifecycle::default();

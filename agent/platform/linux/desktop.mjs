@@ -1,5 +1,5 @@
 // The launcher is deliberately independent of the agent and its model catalog.
-import { host } from '../target.mjs'
+import { server, vendor } from '../distribution.mjs'
 import { spawn } from 'node:child_process'
 import { existsSync, lstatSync } from 'node:fs'
 import { createConnection } from 'node:net'
@@ -81,7 +81,7 @@ export async function localRequest(port, command, version) {
 }
 export const controlPresent = (port) => Boolean(socketPath(port))
 export function startServer(port) {
-  const binary = fileURLToPath(new URL('../../../bin/' + host.backend, import.meta.url))
+  const binary = server
   const root = fileURLToPath(new URL('../../../web-dist/', import.meta.url))
   if (!existsSync(binary) || !existsSync(root + 'index.html'))
     throw new Error('缺少构建产物，请安装完整的 SPS 本机包。')
@@ -89,6 +89,7 @@ export function startServer(port) {
     env: {
       ...process.env,
       SPS_WEB_ROOT: root,
+      SPS_VENDOR: vendor,
       SPS_PORT: String(port),
       SPS_WATCH_LAUNCHER: '1',
       SPS_NODE: process.execPath,

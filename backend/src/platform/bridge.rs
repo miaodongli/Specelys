@@ -1,6 +1,20 @@
 //! The server leases this handle. Only this module constructs the child
 //! environment, owns its temporary projection and reaps the subprocess.
-use std::{env, ffi::OsStr, io, os::unix::fs::PermissionsExt, process::Stdio, time::Duration};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::{env, ffi::OsStr, io, process::Stdio, time::Duration};
+fn temporary_dir(prefix: &str) -> io::Result<tempfile::TempDir> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(prefix);
+    #[cfg(unix)]
+    builder.permissions(std::fs::Permissions::from_mode(0o700));
+    #[cfg(windows)]
+    let base = super::files::state_dir("tmp", true)?;
+    #[cfg(unix)]
+    let base = env::temp_dir().canonicalize()?;
+    builder.tempdir_in(base)
+}
+
 use tokio::{
     process::{Child, ChildStdin, ChildStdout, Command},
     time::timeout,
@@ -8,15 +22,39 @@ use tokio::{
 
 pub(crate) struct BridgeProcess {
     child: Child,
+    #[cfg(not(target_os = "linux"))]
+    transfer: Option<tempfile::TempDir>,
     work: Option<tempfile::TempDir>,
 }
 impl BridgeProcess {
     pub(crate) fn start(temporary: bool, endpoint: Option<&OsStr>) -> io::Result<Self> {
         let mut cmd = Command::new(env::var_os("SPS_NODE").ok_or(io::ErrorKind::NotFound)?);
         cmd.arg(env::var_os("SPS_BRIDGE").ok_or(io::ErrorKind::NotFound)?)
-            .current_dir("/")
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin");
+            .env_clear();
+        #[cfg(unix)]
+        cmd.current_dir("/").env("PATH", "/usr/bin:/bin");
+        #[cfg(windows)]
+        {
+            let system = super::win::system_root()?;
+            cmd.current_dir(&system)
+                .env("SystemRoot", &system)
+                .env("WINDIR", &system)
+                .env("PATH", system.join("System32"));
+            for key in ["TEMP", "TMP", "LOCALAPPDATA", "APPDATA"] {
+                if let Some(value) = env::var_os(key) {
+                    cmd.env(key, value);
+                }
+            }
+            cmd.creation_flags(0x08000000);
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(tmp) = env::var_os("TMPDIR") {
+            cmd.env("TMPDIR", tmp);
+        }
+        #[cfg(not(target_os = "linux"))]
+        let transfer = temporary_dir("sps-handoff-")?;
+        #[cfg(not(target_os = "linux"))]
+        cmd.env("SPS_TRANSFER", transfer.path());
         if let Some(home) = env::var_os("HOME") {
             cmd.env("HOME", home);
         }
@@ -27,6 +65,7 @@ impl BridgeProcess {
         if let Ok(cwd) = env::current_dir() {
             cmd.env("SPS_START_DIRECTORY", cwd);
         }
+        #[cfg(target_os = "linux")]
         if let Ok(v) = env::var("WSL_INTEROP")
             && let Some(id) = v
                 .strip_prefix("/run/WSL/")
@@ -39,20 +78,17 @@ impl BridgeProcess {
         if let Some(url) = endpoint {
             cmd.env("SPS_TEST_RESPONSES_URL", url);
         }
-        let work = temporary
-            .then(|| {
-                tempfile::Builder::new()
-                    .prefix("sps-work-")
-                    .permissions(std::fs::Permissions::from_mode(0o700))
-                    .tempdir()
-            })
-            .transpose()?;
+        let work = temporary.then(|| temporary_dir("sps-work-")).transpose()?;
         if let Some(dir) = &work {
             cmd.env("SPS_SESSION_WORK", dir.path());
         }
 
         let mut proc = Self::spawn(cmd)?;
         proc.work = work;
+        #[cfg(not(target_os = "linux"))]
+        {
+            proc.transfer = Some(transfer);
+        }
         Ok(proc)
     }
     pub(crate) fn spawn(mut cmd: Command) -> io::Result<Self> {
@@ -62,8 +98,26 @@ impl BridgeProcess {
             .stderr(Stdio::null())
             .kill_on_drop(true)
             .spawn()?;
-        Ok(Self { child, work: None })
+        Ok(Self {
+            child,
+            work: None,
+            #[cfg(not(target_os = "linux"))]
+            transfer: None,
+        })
     }
+    // No /proc on native desktop hosts. The trusted bridge copies only the
+    // already-pinned archive to this private per-lease directory. No renderer path.
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) fn package_file(&self, fd: u32) -> io::Result<std::fs::File> {
+        let handoff = self
+            .transfer
+            .as_ref()
+            .ok_or(io::ErrorKind::PermissionDenied)?;
+        let file = handoff.path().join(format!("package-{fd}"));
+        let opened = super::worker::open_output(&file)?;
+        Ok(opened)
+    }
+    #[cfg(target_os = "linux")]
     /// Duplicate only a regular file pinned by our own (still leased) child.
     /// The descriptor stays open until this request has been answered.
     pub(crate) fn package_file(&self, fd: u32) -> io::Result<std::fs::File> {

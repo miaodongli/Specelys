@@ -9,6 +9,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
+    File::open(dir)?.sync_all()
+}
+#[cfg(test)]
+pub(crate) fn private_file(path: &Path) -> bool {
+    path.symlink_metadata()
+        .is_ok_and(|m| m.is_file() && m.nlink() == 1 && m.mode() & 0o077 == 0)
+}
+pub(crate) fn recover_exchange(_base: &Path) {}
 pub(crate) fn state_path() -> Option<PathBuf> {
     let home = PathBuf::from(env::var_os("HOME")?);
     home.is_absolute().then(|| home.join(".specelys"))
@@ -98,11 +107,7 @@ pub(crate) fn worker_identity(path: &Path) -> Option<String> {
         if !interpreter.starts_with('/') || line.contains(&b'\r') {
             return None;
         }
-    } else if first < 64
-        || !header.starts_with(b"\x7fELF\x02\x01\x01")
-        || header[18..20] != 62u16.to_le_bytes()
-        || !matches!(u16::from_le_bytes([header[16], header[17]]), 2 | 3)
-    {
+    } else if !native_header(header) {
         return None;
     }
     let mut hash = Sha256::new();
@@ -120,6 +125,19 @@ pub(crate) fn worker_identity(path: &Path) -> Option<String> {
         return None;
     }
     Some(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+#[cfg(target_os = "linux")]
+fn native_header(header: &[u8]) -> bool {
+    header.len() >= 64
+        && header.starts_with(b"\x7fELF\x02\x01\x01")
+        && header[18..20] == 62u16.to_le_bytes()
+        && matches!(u16::from_le_bytes([header[16], header[17]]), 2 | 3)
+}
+#[cfg(target_os = "macos")]
+fn native_header(header: &[u8]) -> bool {
+    header.len() >= 32
+        && header.starts_with(b"\xcf\xfa\xed\xfe\x0c\x00\x00\x01")
+        && header[12..16] == 2u32.to_le_bytes()
 }
 pub(crate) fn nonce() -> io::Result<[u8; 16]> {
     let mut bytes = [0; 16];
@@ -147,11 +165,24 @@ pub(crate) fn exchange(temp: &Path, dir: &Path, update: bool) -> io::Result<()> 
         .map_err(|_| io::ErrorKind::InvalidInput)?;
     let b = CString::new(dir.as_os_str().as_encoded_bytes())
         .map_err(|_| io::ErrorKind::InvalidInput)?;
+    #[cfg(target_os = "linux")]
     let mode = if update {
         libc::RENAME_EXCHANGE
     } else {
         libc::RENAME_NOREPLACE
     };
+    #[cfg(target_os = "macos")]
+    let mode = if update {
+        libc::RENAME_SWAP
+    } else {
+        libc::RENAME_EXCL
+    };
+    #[cfg(target_os = "macos")]
+    // SAFETY: both arguments refer to live CStrings, flags are the Darwin rename API constants.
+    if unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), mode) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    #[cfg(target_os = "linux")]
     // SAFETY: the two nul-terminated paths stay alive throughout the syscall.
     if unsafe { libc::renameat2(libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), mode) } != 0
     {

@@ -1,0 +1,40 @@
+//! Independent native test plugin entry. No SDK, network dependencies, or SPS code.
+use std::{
+    env, fs,
+    net::{SocketAddr, TcpListener, TcpStream},
+    time::Duration,
+};
+fn main() {
+    let input = fs::read_to_string("request.json").expect("request");
+    if input.contains("sps-isolation-probe") {
+        let p = fs::read_to_string("probe").unwrap();
+        let mut lines = p.lines();
+        let address: SocketAddr = lines.next().unwrap().parse().unwrap();
+        for path in lines {
+            if fs::read(path).is_ok() || fs::OpenOptions::new().write(true).open(path).is_ok() {
+                std::process::exit(51);
+            }
+        }
+        if TcpStream::connect_timeout(&address, Duration::from_secs(2)).is_ok() {
+            std::process::exit(52);
+        }
+        // A private Linux network namespace may bind its own loopback.
+        // The host must still be unable to reach it.
+        if let Ok(local) = TcpListener::bind("127.0.0.1:0") {
+            fs::write("listen.tmp", local.local_addr().unwrap().to_string()).unwrap();
+            fs::rename("listen.tmp", "listen").unwrap();
+            while !std::path::Path::new("checked").exists() {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            drop(local);
+        }
+        if env::vars_os().any(|(k, _)| k.to_string_lossy().starts_with("SPS_")) {
+            std::process::exit(53);
+        }
+        assert_eq!(fs::read("input-0").unwrap(), b"synthetic");
+    }
+    if input.contains("slow-test-job") {
+        std::thread::sleep(Duration::from_secs(45));
+    }
+    fs::write("response.json", br#"{"sum":42}"#).unwrap();
+}

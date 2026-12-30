@@ -5,7 +5,7 @@ import { files, locations, sandbox, vault } from '../agent/platform/index.mjs'
 import { selectHost } from '../agent/platform/target.mjs'
 import { layout } from '../agent/platform/package.mjs'
 import manifest from '../package.json' with { type: 'json' }
-import pin from '../vendor/runtime-lock.json' with { type: 'json' }
+import { lock as pin } from '../agent/platform/distribution.mjs'
 
 test('宿主与 SDK 不能重新耦合系统调用、供应商协议与实验字段', () => {
   assert.deepEqual(checkBoundaries(), [])
@@ -32,12 +32,16 @@ test('发行目标必须有完整的文件、凭据、进程和隔离能力，�
   const selected = selectHost()
   assert.equal(selected.id, pin.platform)
   assert.equal(selected.target, pin.target)
-  assert.deepEqual(manifest.os, [process.platform])
-  assert.deepEqual(manifest.cpu, [process.arch])
+  assert.equal(selected.os,process.platform)
+  assert.equal(selected.cpu,process.arch)
+  assert.equal(selected.package,'specelys-' + process.platform + '-' + process.arch)
   assert.equal(manifest.private, true)
   for (const os of ['win32', 'darwin', 'android', 'linux']) {
     for (const cpu of ['x64', 'arm64']) {
-      if (os === 'linux' && cpu === 'x64') continue
+      if (['linux-x64', 'win32-x64', 'darwin-arm64'].includes(os + '-' + cpu)) {
+        assert.equal(selectHost(os,cpu).id, os + '-' + cpu)
+        continue
+      }
       assert.throws(() => selectHost(os, cpu), /拒绝启动/)
     }
   }
@@ -58,7 +62,7 @@ test('发行目标必须有完整的文件、凭据、进程和隔离能力，�
     sandbox.terminate,
   ])
     assert.equal(typeof fn, 'function')
-  for (const kind of ['sandbox', 'execServer', 'codeHost', 'search', 'entrypoint', 'metadata']) {
+  for (const kind of Object.keys(pin.roles)) {
     const bad = structuredClone(pin)
     delete bad.roles[kind]
     assert.throws(() => layout(bad), /缺少必要/)
