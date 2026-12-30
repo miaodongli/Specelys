@@ -40,7 +40,7 @@ for (const name of packages) {
   assert.equal(record.builder.host, name === 'specelys' ? 'linux-x64' : name.slice(9))
   assert.equal(record.files.length, record.entryCount)
   const entries = new Set(record.files.map((f) => f.path))
-  for (const file of ['package.json', 'LICENSE']) assert(entries.has(file))
+  for (const file of ['package.json', 'NOTICE', 'LICENSE']) assert(entries.has(file))
   if (name === 'specelys') {
     for (const file of ['bin/sps.mjs', 'README.md', 'WEB-NOTICES.md', 'web-dist/index.html'])
       assert(entries.has(file), file)
@@ -61,6 +61,17 @@ for (const name of packages) {
       file,
     )
   assert.equal(m.version, version)
+  if (name === 'specelys') assert(entries.has('KaTeX-fonts-OFL.txt'))
+  if (name === 'specelys-linux-x64') {
+    for (const file of [
+      'libcap-BSD.txt',
+      'musl-COPYRIGHT.txt',
+      'vendor/licenses/bubblewrap-LICENSE',
+      'bwrap-source/codex-rs/vendor/bubblewrap/bubblewrap.c',
+      'bwrap-source/codex-rs/bwrap/build.rs',
+    ])
+      assert(entries.has(file), file)
+  }
   assert.equal(m.name, name)
   assert.equal(m.license, 'Apache-2.0')
   assert.equal(m.repository.url, 'git+https://github.com/miaodongli/Specelys.git')

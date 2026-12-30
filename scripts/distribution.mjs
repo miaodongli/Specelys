@@ -6,7 +6,6 @@ import { createHash } from 'node:crypto'
 import {
   chmodSync,
   copyFileSync,
-  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -20,6 +19,7 @@ import { app, lock, runtimeLock } from '../agent/platform/distribution.mjs'
 import { host, targets } from '../agent/platform/target.mjs'
 import { hashFile, verifyRuntime, verifyTree } from '../agent/platform/package.mjs'
 import { rustNotices } from './notices.mjs'
+import bwrap from '../licenses/bwrap/sources.json' with { type: 'json' }
 import manifest from '../package.json' with { type: 'json' }
 
 const [, , kind, location = 'dist'] = process.argv
@@ -63,6 +63,38 @@ function write(file, data) {
   writeFileSync(prepare(file), data, { flag: 'wx' })
 }
 
+// Ship the corresponding source for the actual standalone helper. Fetch
+// only during a developer build, with the same upstream revision as Core.
+function helperSource() {
+  assert.equal(bwrap.commit, lock.commit)
+  const base = 'bwrap-source/'
+  for (const file of ['musl-COPYRIGHT.txt', 'libcap-BSD.txt']) add(file, 'licenses/' + file)
+  for (const file of ['README.md', 'sources.json']) add(base + file, 'licenses/bwrap/' + file)
+  for (const file of ['Cargo.toml', 'Cargo.lock'])
+    add(base + 'codex-rs/' + file, 'licenses/bwrap/' + file)
+  for (const [path, hash] of Object.entries(bwrap.files)) {
+    assert.match(path, /^codex-rs\/(?:bwrap|vendor\/bubblewrap)\/[a-zA-Z0-9_./-]+$/)
+    const source = process.env.SPS_BWRAP_SOURCES
+      ? readFileSync(join(process.env.SPS_BWRAP_SOURCES, path))
+      : execFileSync('curl', [
+          '-q',
+          '--fail',
+          '--silent',
+          '--show-error',
+          '--retry',
+          '3',
+          '--proto',
+          '=https',
+          '--max-time',
+          '60',
+          '--max-filesize',
+          '524288',
+          'https://raw.githubusercontent.com/openai/codex/' + lock.commit + '/' + path,
+        ])
+    assert.equal(digest(source), hash, path)
+    write(base + path, source)
+  }
+}
 function platform() {
   verifyRuntime(join(app, 'vendor/codex'), lock)
   verifyTree(
@@ -74,6 +106,7 @@ function platform() {
   for (const name of Object.keys(lock.licenses)) add('vendor/licenses/' + name)
   write('vendor/runtime-lock.json', json(lock))
   write('RUST-NOTICES.txt', rustNotices())
+  if (host.id === 'linux-x64') helperSource()
   const binaries = {}
   for (const name of [host.backend, ...(host.native ? ['sps-native.node'] : [])]) {
     add('bin/' + name, 'bin/' + name, true)
@@ -134,6 +167,7 @@ function main() {
   }
   assert(names.has('web-dist/index.html') && names.has('WEB-NOTICES.md'))
   add('README.md')
+  add('KaTeX-fonts-OFL.txt', 'licenses/KaTeX-fonts-OFL.txt')
   return {
     name: manifest.name,
     ...common,
@@ -147,7 +181,7 @@ function main() {
 const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: app, encoding: 'utf8' }).trim()
 try {
   add('LICENSE')
-  if (existsSync(join(app, 'NOTICE'))) add('NOTICE')
+  add('NOTICE')
   const pkg = kind === 'platform' ? platform() : main()
   write('package.json', json(pkg))
   for (const file of names) {

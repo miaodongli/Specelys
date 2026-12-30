@@ -1,0 +1,16 @@
+Specelys
+Copyright 2026 Specelys contributors
+
+Specelys is distributed under the Apache License, Version 2.0. Its components
+and assets retain their own notices and licenses.
+
+The main package includes WEB-NOTICES.md and KaTeX-fonts-OFL.txt.
+Each platform package includes RUST-NOTICES.txt, the OpenAI Codex LICENSE
+and NOTICE and ripgrep license texts under vendor/licenses. The upstream
+revision, download locations and SHA-256 values are in vendor/runtime-lock.json.
+
+The Linux package also includes the unmodified Codex build of Bubblewrap
+(LGPL-2.0-or-later). Its sources and rebuild instructions are in bwrap-source/.
+See vendor/licenses/bubblewrap-LICENSE, libcap-BSD.txt and musl-COPYRIGHT.txt.
+The host invokes this executable as a separate program. No source in
+bwrap-source/ is built or executed during npm installation.
