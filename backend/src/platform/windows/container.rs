@@ -156,7 +156,18 @@ fn check_projected_tree(work: &Path) -> io::Result<()> {
 }
 pub fn command(work: &Path, cmd: &str, out: &std::fs::File) -> io::Result<Process> {
     check_projected_tree(work)?;
-    launch(None, work, Some((cmd, out)))
+    // cmd.exe treats even an extended local path as a UNC current directory.
+    // Never silently fall back to a system directory.
+    let actual = work.canonicalize()?;
+    let text = actual.to_str().ok_or(io::ErrorKind::InvalidData)?;
+    let normal = std::path::Path::new(text.strip_prefix(r"\\?\").unwrap_or(text));
+    if normal.as_os_str().len() >= 248
+        || normal.canonicalize()? != actual
+        || !matches!(normal.components().next(),Some(std::path::Component::Prefix(p)) if matches!(p.kind(),std::path::Prefix::Disk(_)))
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    launch(None, normal, Some((cmd, out)))
 }
 fn launch(
     plugin: Option<&Path>,

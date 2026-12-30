@@ -23,7 +23,11 @@ export function spawnIsolated({
     SHELL: '/bin/bash',
     USER: 'sps',
     LOGNAME: 'sps',
-    TMPDIR: '/tmp',
+    // The transport and its state live on private tmpfs. Core must dispatch
+    // its Linux helper from the installed executable, not a session alias in
+    // /private/tmp/arg0-linux which the inner read policy deliberately masks.
+    TMPDIR: '/private',
+    CODEX_HOME: '/private/account',
   }
   // Mount only the isolated working copy at /work. Never accept the original project descriptor.
   // Core runs its own restricted command sandbox inside this separate mount/PID namespace.
@@ -74,7 +78,8 @@ export function spawnIsolated({
     ...(workFd == null ? ['--tmpfs', '/work'] : ['--bind-fd', '3', '/work']),
     '--tmpfs',
     '/home/sps',
-    ...(account ? ['--bind', privateHome(), '/private'] : ['--tmpfs', '/private']),
+    '--tmpfs', '/private',
+    ...(account ? ['--bind', privateHome(), '/private/account'] : ['--dir', '/private/account']),
     '--chdir',
     '/work',
 

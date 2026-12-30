@@ -128,8 +128,7 @@ fn projected_shell_cannot_open_siblings() {
     let text = String::from_utf8_lossy(&data);
     assert!(
         text.contains("synthetic"),
-        "command exit {status} and output length {}",
-        data.len()
+        "command exit {status}, output from the synthetic fixture only: {text}"
     );
     assert!(!text.contains("sibling-private"));
     assert_eq!(fs::read(work.join("result.txt")).unwrap(), b"synthetic");
