@@ -123,6 +123,7 @@ jobs:
           npm ci --no-fund --no-audit
           npm run build:web
           npm run pack:main
+          node scripts/registry.mjs audit dist
           for archive in ./dist/*.tgz; do
             npm publish --dry-run --access public --ignore-scripts --tag next "$archive"
           done
@@ -140,6 +141,8 @@ jobs:
           path: |
             tests/platform/npm-loopback.mjs
             tests/native/acceptance.mjs
+            tests/native/storage.mjs
+            tests/compact-recovery-browser.mjs
             tests/browser-acceptance.mjs
             tests/browser-driver.mjs
             tests/browser-fixture.mjs
@@ -184,6 +187,7 @@ jobs:
         env:
           SPS_TEST_BROWSER: '1'
           SPS_CHROMIUM: '1'
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/qa-browser
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
           SPS_TEST_PLUGINS: ${{ github.workspace }}/probes

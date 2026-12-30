@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os'
 import { join, dirname, resolve, delimiter } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline'
-import { setTimeout as delay } from 'node:timers/promises'
+import { DatabaseSync } from 'node:sqlite'
 
 const [source='dist',tag,expected]=process.argv.slice(2)
 const online=source==='--public'
@@ -110,7 +110,7 @@ async function run(){
     join(node,'../lib/node_modules/npm/bin/npm-cli.js'),join(node,'npm')].find(p=>p&&existsSync(p))
   assert(npm,'Need npm from the Node install')
   const spawnTest=(exe,args,options={})=>spawn(exe,args,{
-    cwd:dir,env,windowsHide:true,stdio:['ignore','pipe','pipe'],timeout:180000,...options})
+    cwd:dir,env,windowsHide:true,stdio:['ignore','pipe','pipe'],timeout:online?600000:180000,...options})
   const sps=(...argv)=>win?spawnTest(process.env.ComSpec,['/d','/c','sps.cmd',...argv]):spawnTest(join(bin,'sps'),argv)
   async function collect(child,ok=true) {
     const done=once(child,'close')
@@ -172,11 +172,19 @@ async function run(){
       .reduce((a,e)=>a+statSync(join(e.parentPath,e.name)).size,0)
     console.log('installedBytes',used,'downloads',routes.filter(s=>s.endsWith('.tgz')))
     await launch()
+    const tests=dirname(dirname(fileURLToPath(import.meta.url)))
+    console.log(await collect(spawnTest(process.execPath,[join(tests,'native/storage.mjs'),moduleRoot])))
     const marker=join(dir,'.specelys','preserve.dat')
     writeFileSync(marker,'local-only')
+    const dbPath=join(dir,'.specelys','library.sqlite')
     const verifyData=()=>{
       assert.equal(readFileSync(marker,'utf8'),'local-only')
-      assert(statSync(join(dir,'.specelys','library.sqlite')).size>0)
+      const db=new DatabaseSync(dbPath,{readOnly:true})
+      try {
+        assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok')
+        assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+        assert.equal(db.prepare('PRAGMA user_version').get().user_version,20)
+      } finally {db.close()}
     }
     await npmRun('install','-g',requested)
     verifyData()
@@ -192,12 +200,11 @@ async function run(){
     writeFileSync(metaPath,original)
     await collect(sps('doctor'))
     if(process.env.SPS_TEST_BROWSER==='1'){
-      const tests=dirname(dirname(fileURLToPath(import.meta.url)))
       const testEnv={...env, SPS_NATIVE:'1',SPS_CLI:entry,SPS_TEST_TEMP:join(dir,'homes')}
       for(const key of ['ProgramFiles','ProgramFiles(x86)','ProgramW6432','LD_LIBRARY_PATH','SPS_CHROMIUM','SPS_PLAYWRIGHT','SPS_TEST_PLUGINS','SPS_SCREENSHOTS','PLAYWRIGHT_BROWSERS_PATH']){
         if(process.env[key])testEnv[key]=process.env[key]
       }
-      for(const name of ['browser-acceptance','meter-switch-browser','space-browser','native/acceptance']){
+      for(const name of ['browser-acceptance','meter-switch-browser','compact-recovery-browser','space-browser','native/acceptance']){
         if(process.env.SPS_SCREENSHOTS)testEnv.SPS_SCREENSHOTS=join(process.env.SPS_SCREENSHOTS,name)
         console.log('installed browser suite',name)
         console.log(await collect(spawnTest(process.execPath,[join(tests,name+'.mjs')],{env:testEnv,timeout:300000})))

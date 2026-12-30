@@ -19,11 +19,12 @@ import {
 } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { sandbox } from './isolation-fixture.mjs'
-import manifest from '../package.json' with { type:'json' }
+import manifest from '../package.json' with { type: 'json' }
 const previous = process.env.SPS_OLD_CLI
 const candidate = process.env.SPS_CLI
 const base = execFileSync(previous, ['--version'], { encoding: 'utf8' }).trim()
-const priorWindow = /^0\.19\.0/.test(base)
+const priorWindow = /^0\.19\.[012](?:-|$)/.test(base)
+const currentSchema = /^0\.19\.[12](?:-|$)/.test(base)
 const schemaVersion = (path) => {
   const db = new DatabaseSync(path, { readOnly: true })
   try {
@@ -43,6 +44,7 @@ const snapshot = (path) => {
     const tables = [
       ...(priorWindow
         ? [
+            ...(currentSchema ? ['window_runs'] : []),
             'window_access',
             'window_turns',
             'workbench_visits',
@@ -80,8 +82,11 @@ const snapshot = (path) => {
 }
 test('真实旧安装生成的合成库可升级、复核授权、原样回退，安装范围和连接不变', async (t) => {
   assert(previous && candidate)
-  assert.match(base, /^0\.(?:18|19)\.0/)
-  assert.equal(execFileSync(candidate, ['--version'], { encoding: 'utf8' }).trim(),manifest.version)
+  assert.match(base, /^0\.(?:18\.0|19\.[012])(?:-|$)/)
+  assert.equal(
+    execFileSync(candidate, ['--version'], { encoding: 'utf8' }).trim(),
+    manifest.version,
+  )
   process.env.SPS_CLI = previous
   const s = await sandbox(t, { absent: true })
   const home = s.home,
@@ -145,7 +150,14 @@ test('真实旧安装生成的合成库可升级、复核授权、原样回退�
     { ...chat(source), conversationId: source },
     'upgrade-account',
   )
-  old.remember(oldContext, ['LEGACY_PRIVATE_REQUEST'], 'LEGACY_PRIVATE_REPLY')
+  // Schema 20 knows each exchange's sources. A withdrawn source must stay
+  // excluded even when the board and original recipient still match.
+  const unavailable = { ids: [randomUUID()], study: oldContext.research.study ?? null }
+  if (currentSchema)
+    old.remember(oldContext, ['LEGACY_PRIVATE_REQUEST'], 'LEGACY_PRIVATE_REPLY', false, {
+      basis: unavailable,
+    })
+  else old.remember(oldContext, ['LEGACY_PRIVATE_REQUEST'], 'LEGACY_PRIVATE_REPLY')
   const sketch = randomUUID()
   const doc = randomUUID()
   const work = (version) => ({ plugins: [{ id: s.id, document: doc, version }] })
@@ -162,6 +174,20 @@ test('真实旧安装生成的合成库可升级、复核授权、原样回退�
     const seen = prepare(work(5))
     old.researchEvidence(seen, work(15), s.id, { ok: true, version: 15, resultId: randomUUID() })
     old.remember(seen, [input], 'LOCAL_UNCERTAIN_191', false, {
+      ...(currentSchema
+        ? {
+            basis: unavailable,
+            publicPart: {
+              prompts: [input],
+              answer: '操作次数 42，需要核验现场。',
+              progress: {
+                status: 'active',
+                completed: 42,
+                lastSuccess: { plugin: s.id, version: 15 },
+              },
+            },
+          }
+        : {}),
       task: {
         status: 'active',
         initialRequest: input,
@@ -190,7 +216,7 @@ test('真实旧安装生成的合成库可升级、复核授权、原样回退�
   assert.equal(before.research_grants.length, 1)
   if (priorWindow) {
     assert.equal(before.window_turns.length, 3)
-    assert.equal(schemaVersion(dbPath), 19)
+    assert.equal(schemaVersion(dbPath), currentSchema ? 20 : 19)
   } else assert.equal(before.contexts.length, 1)
   const inspect = async (cli) => {
     const child = spawn(cli, ['web', '--no-open'], {
@@ -262,7 +288,28 @@ test('真实旧安装生成的合成库可升级、复核授权、原样回退�
     assert.deepEqual(recover('other-account').pairs, [])
     assert.deepEqual(snapshot(dbPath), before)
   }
-  const backup = readdirSync(config).filter((f) => f.startsWith('library.before-'+manifest.version+'.'))
+  const backup = readdirSync(config).filter((f) =>
+    f.startsWith('library.before-' + manifest.version + '.'),
+  )
+  if (currentSchema) {
+    // Compatible schemas must not trigger spurious migrations or backups.
+    assert.equal(backup.length, 0)
+    assert.deepEqual(files.map(hash), hashes)
+    await inspect(previous)
+    assert.deepEqual(snapshot(dbPath), before)
+    assert.deepEqual(files.map(hash), hashes)
+    t.diagnostic(
+      JSON.stringify({
+        base,
+        schema: 20,
+        tables: Object.keys(before).length,
+        files: files.length,
+        backup: 0,
+        restored: true,
+      }),
+    )
+    return
+  }
   assert.equal(backup.length, 1)
   assert.equal(statSync(join(config, backup[0])).mode & 0o077, 0)
   assert.deepEqual(files.map(hash), hashes)

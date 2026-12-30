@@ -2,7 +2,7 @@
 import { run, local, tool, discover } from './browser-driver.mjs'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
-import { readFileSync, readdirSync } from 'node:fs'
+import { readFileSync, readdirSync,writeFileSync } from 'node:fs'
 await run(async ({ page, btn, info, project, connect, submit, shot, models, restart }) => {
   await btn('折叠侧栏').click()
   await btn('展开侧栏').click()
@@ -11,6 +11,9 @@ await run(async ({ page, btn, info, project, connect, submit, shot, models, rest
   assert.equal(await page.locator('[data-plugin]').count(), 0)
   await shot('01-clean-market')
   await btn('返回').click()
+  const dir = local(info.project)
+  const payload='VAMAS Surface Chemical Analysis Standard Data Transfer Format 1988 May 4\n'+crypto.randomUUID()
+  writeFileSync(join(dir,'original.vms'),payload,{flag:'wx'})
   await project()
   await connect()
   await btn('选择模型').click()
@@ -18,9 +21,10 @@ await run(async ({ page, btn, info, project, connect, submit, shot, models, rest
   await page.keyboard.press('Escape')
   const direct = process.env.SPS_NATIVE==='1' && process.platform!=='linux'
   const read = direct && process.platform==='win32' ? 'type' : 'cat'
+  const guard=read==='type'?'(if exist original.vms exit /b 13) & ':'test ! -e original.vms && '
   await submit('检查当前插件，把 source.txt 的内容复制到 note.txt 并核对。', [
     discover(),
-    tool(direct?'workspace_command':'exec_command', { cmd: read+' source.txt > note.txt && '+read+' note.txt' }),
+    tool(direct?'workspace_command':'exec_command', { cmd: guard+read+' source.txt > note.txt && '+read+' note.txt' }),
     { text: '已完成本机读写检查。' },
   ])
   assert.deepEqual(JSON.parse(models[1].receipt).data, [])
@@ -42,12 +46,16 @@ await run(async ({ page, btn, info, project, connect, submit, shot, models, rest
   ].sort()
   for (const model of models) assert.deepEqual([...model.tools].sort(), expected)
   assert.deepEqual(JSON.parse(models[0].input.at(-1)[0].text).workbench, { plugins: [] })
-  const dir = local(info.project)
+  assert.equal(readFileSync(join(dir,'original.vms'),'utf8'),payload)
+  for (const {n} of models) {
+    const sent=readFileSync(join(local(info.home),'request-'+n+'.json'),'utf8')
+    assert(!sent.includes(payload.split('\n')[1]),'protected marker in provider input')
+  }
   assert.equal(
     readFileSync(join(dir, 'source.txt'), 'utf8'),
     readFileSync(join(dir, 'note.txt'), 'utf8'),
   )
-  assert.deepEqual(readdirSync(dir).sort(), ['note.txt', 'results', 'source.txt'])
+  assert.deepEqual(readdirSync(dir).sort(), ['note.txt', 'original.vms','results', 'source.txt'])
   const hash = new URL(page.url()).hash
   assert.ok(!(await page.locator('.command summary').isVisible()))
   assert.equal(await page.locator('.msg.agent > strong').count(), 0)

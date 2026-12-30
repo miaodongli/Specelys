@@ -187,8 +187,8 @@ export class Session {
           (context.window ? '\n' + taskInstructions : '') +
           (context.host ? '\n' + managementInstructions : '') +
           (context.work
-            ? '\n当前已选择项目。/work 是普通源码与文档的隔离工作副本，允许命令、读取、编辑，改动提交回项目。原始数据不在副本中。通过 plugin_discover 的 inputs=true 看本地识别结果。用 plugin_call 的 files 传项目相对路径给本机插件，无须也不得用命令读取、提取或重建原始文件。tier 1 按格式选择，tier 2 为元数据线索，冲突或 tier 3 未确认时直接问用户类型和列含义，不要试读或尝试多个插件。'
-            : '\n当前未选择项目，/work 是本轮会话的临时目录，释放后不保留。'),
+            ? '\n当前已选择项目。当前命令目录是普通源码与文档的隔离工作副本，请使用相对路径，允许命令、读取、编辑，改动提交回项目。原始数据不在副本中。通过 plugin_discover 的 inputs=true 看本地识别结果。用 plugin_call 的 files 传项目相对路径给本机插件，无须也不得用命令读取、提取或重建原始文件。tier 1 按格式选择，tier 2 为元数据线索，冲突或 tier 3 未确认时直接问用户类型和列含义，不要试读或尝试多个插件。'
+            : '\n当前未选择项目，命令目录是本轮会话的临时目录，释放后不保留。'),
 
         tools: [
           ...tools,
