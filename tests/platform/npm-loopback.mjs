@@ -31,7 +31,7 @@ async function run(){
   const folder=resolve(source)
   const records=new Map()
   const routes=[]
-  const dir=mkdtempSync(join(realpathSync(tmpdir()),'sps-install-'))
+  const dir=mkdtempSync(join(realpathSync.native(tmpdir()),'sps-install-'))
   const registry=createServer((req,res)=>{
     const path=req.url.slice(1)
     routes.push(path)
@@ -98,6 +98,14 @@ async function run(){
   for(const name of ['TMPDIR','SystemRoot','WINDIR','LOCALAPPDATA','APPDATA','SystemDrive','ComSpec','TEMP','TMP','PATHEXT']){
     if(process.env[name])env[name]=process.env[name]
   }
+  if(win){
+    // Chrome resolves profile children via the known-folders API. Splitting
+    // USERPROFILE and AppData across unrelated roots breaks its profile checks.
+    env.APPDATA=join(dir,'AppData','Roaming')
+    env.LOCALAPPDATA=join(dir,'AppData','Local')
+    mkdirSync(env.APPDATA,{recursive:true})
+    mkdirSync(env.LOCALAPPDATA,{recursive:true})
+  }
   const npm=[process.env.npm_execpath,join(node,'node_modules/npm/bin/npm-cli.js'),
     join(node,'../lib/node_modules/npm/bin/npm-cli.js'),join(node,'npm')].find(p=>p&&existsSync(p))
   assert(npm,'Need npm from the Node install')
@@ -109,7 +117,7 @@ async function run(){
     let output=''
     for(const stream of [child.stdout,child.stderr])stream.on('data',v=>{output+=v})
     const [status]=await done
-    if((status===0)!==ok)throw Error('Unexpected exit '+status+' '+output.slice(-1200))
+    if((status===0)!==ok)throw Error('Unexpected exit '+status+' '+output.slice(-2700))
     return output.trim()
   }
   const npmRun=(...args)=>collect(spawnTest(process.execPath,[npm,...args]))
@@ -186,10 +194,12 @@ async function run(){
     if(process.env.SPS_TEST_BROWSER==='1'){
       const tests=dirname(dirname(fileURLToPath(import.meta.url)))
       const testEnv={...env, SPS_NATIVE:'1',SPS_CLI:entry,SPS_TEST_TEMP:join(dir,'homes')}
-      for(const key of ['SPS_CHROMIUM','SPS_PLAYWRIGHT','SPS_TEST_PLUGINS','SPS_SCREENSHOTS','PLAYWRIGHT_BROWSERS_PATH']){
+      for(const key of ['ProgramFiles','ProgramFiles(x86)','ProgramW6432','LD_LIBRARY_PATH','SPS_CHROMIUM','SPS_PLAYWRIGHT','SPS_TEST_PLUGINS','SPS_SCREENSHOTS','PLAYWRIGHT_BROWSERS_PATH']){
         if(process.env[key])testEnv[key]=process.env[key]
       }
       for(const name of ['browser-acceptance','meter-switch-browser','space-browser','native/acceptance']){
+        if(process.env.SPS_SCREENSHOTS)testEnv.SPS_SCREENSHOTS=join(process.env.SPS_SCREENSHOTS,name)
+        console.log('installed browser suite',name)
         console.log(await collect(spawnTest(process.execPath,[join(tests,name+'.mjs')],{env:testEnv,timeout:300000})))
       }
     }
@@ -207,8 +217,8 @@ async function run(){
   }finally{
     registry.closeAllConnections()
     registry.close()
-    assert.equal(realpathSync(dir),dir)
-    assert.equal(dirname(dir),realpathSync(tmpdir()))
+    assert.equal(realpathSync.native(dir),dir)
+    assert.equal(dirname(dir),realpathSync.native(tmpdir()))
     if(passed)rmSync(dir,{recursive:true,force:true,maxRetries:3})
     else console.error('Private test folder:',dir)
   }

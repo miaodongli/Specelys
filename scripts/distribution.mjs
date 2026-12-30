@@ -113,7 +113,7 @@ try {
   for (const file of names) {
     if (!/\.(?:mjs|js|json|html|css|md)$/.test(file)) continue
     const data=readFileSync(join(stage,file),'utf8')
-    if (/(?:\/home\/miaodongli|[a-z]:[\\/]+Users[\\/]+lmd20|BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY|sk-[A-Za-z0-9_-]{32,}|gh[pousr]_[a-zA-Z0-9]{22,}|npm_[a-zA-Z0-9]{25,})/i.test(data))
+    if (/(?:\/home\/[a-z0-9._-]+\/(?![.]specelys)|[a-z]:[\\/]+Users[\\/]+[a-z0-9._-]+[\\/]|BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY|sk-[A-Za-z0-9_-]{32,}|gh[pousr]_[a-zA-Z0-9]{22,}|npm_[a-zA-Z0-9]{25,})/i.test(data))
       throw Error('拒绝将敏感内容打包 '+file)
   }
   const [archive]=JSON.parse(execFileSync(process.execPath,[process.env.npm_execpath,'pack','--json',

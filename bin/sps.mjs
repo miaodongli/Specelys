@@ -22,10 +22,10 @@ const usage = `Specelys · SPS 本机科研工作台
 
 仅监听 127.0.0.1。关闭最后一页且任务结束后，约 3 秒自动退出。Ctrl+C 立即结束。
 Agent 首次发送消息时启动。选择 ChatGPT 在 SPS 中独立登录，或使用 OpenAI、DeepSeek、GLM、Kimi、Qwen 及自定义 API。
-使用包内 Agent，无需安装 Codex。通用命令在 /work 执行。
-选中项目后，/work 是筛选后的普通文件副本，科研原件仅供本机插件处理。未选项目时，临时文件仅在当前会话保留。
-在「插件」中从外部市场安装或导入离线包。工程由对应插件打开，手动保存到项目文件夹。
-插件结果可按需交给当前模型。停用或卸载插件保留已保存的文件。`
+使用包内 Agent，无需安装 Codex。通用命令在受限的会话工作副本中执行。
+选中项目后，工作副本只含已筛选的普通文件，科研原件仅供本机插件处理。未选项目时，临时文件仅在当前会话保留。
+在「插件」中检查并导入下载好的 SPS 离线包。工程由对应插件打开，手动保存到项目文件夹。
+仅允许经过核验的摘要和授权字段交给当前模型。停用或卸载插件保留已保存的文件。`
 
 async function control(port, command, expected=manifest.version) {
   const reply = await localRequest(port, command, expected)

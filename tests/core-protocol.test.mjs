@@ -42,7 +42,13 @@ test('锁定快照必须覆盖适配器所有直接请求、事件、配置和�
   for (const flag of switches) assert.ok(base['config features.' + flag])
   assert.ok(Object.keys(base).length >= 290)
   assert.ok(compareContract(base, base).ok)
-  for (const name of ['thread/start params dynamicTools', 'turn/start params collaborationMode'])
+  for (const name of [
+    'thread/start params dynamicTools',
+    'thread/start params environments',
+    'thread/start params isolatedDynamicTools',
+    'thread/start result isolatedDynamicTools',
+    'turn/start params collaborationMode',
+  ])
     assert.ok(base[name].experimental)
   for (const name of ['thread/inject_items', 'item/tool/call', 'turn/interrupt', 'turn/steer'])
     assert.ok(!base[name].experimental)
@@ -51,6 +57,9 @@ test('锁定快照必须覆盖适配器所有直接请求、事件、配置和�
 test('拒绝删除方法、必填变化、结果类型漂移、工具形状或权限契约破坏', () => {
   for (const [path, transform] of [
     ['thread/inject_items', () => undefined],
+    ['thread/start params environments', () => undefined],
+    ['thread/start result isolatedDynamicTools', () => undefined],
+    ['thread/start result sandbox.@readOnly.networkAccess', () => undefined],
     ['thread/compact/start params threadId', () => undefined],
     ['config model_auto_compact_token_limit', () => undefined],
     ['config model_auto_compact_token_limit_scope', () => undefined],

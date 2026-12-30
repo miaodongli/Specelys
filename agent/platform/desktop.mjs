@@ -4,7 +4,7 @@ import { native,windows,darwin } from './native.mjs'
 import { verifyBundled } from './package.mjs'
 import { host } from './target.mjs'
 import { join } from 'node:path'
-import { spawn } from 'node:child_process'
+import { spawn,spawnSync } from 'node:child_process'
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -140,5 +140,9 @@ export function startServer(port) {
 export function doctor() {
   if (!existsSync(server)) throw Error('缺少本机服务文件，请重新安装。')
   verifyBundled()
-  console.log('SPS · '+host.id+' · Node '+process.versions.node+' · Core '+lock.version+' · 发行文件校验通过')
+  const test=spawnSync(server,['--sps-doctor'],{
+    windowsHide:true,timeout:30000,stdio:'ignore',env:{...process.env,HOME:home(),SPS_VENDOR:vendor},
+  })
+  if(test.status!==0)throw Error('隔离测试失败，不能安全运行本地计算。请检查系统沙箱、临时目录与本机权限。')
+  console.log('SPS · '+host.id+' · Node '+process.versions.node+' · Core '+lock.version+' · 发行文件、工作进程文件隔离与断网测试通过')
 }

@@ -9,7 +9,7 @@ process.env.HOME=home
 process.env.USERPROFILE=home
 import assert from 'node:assert/strict'
 const cli=resolve(process.argv[2])
-const driver=(...args)=>execFileSync(process.execPath,[cli,...args],{encoding:'utf8',timeout:6000,windowsHide:true})
+const driver=(...args)=>execFileSync(process.execPath,[cli,...args],{encoding:'utf8',timeout:35000,windowsHide:true})
 console.log('CLI',driver('--version').trim(),driver('doctor').trim())
 const child=spawn(process.execPath,[cli,'web','--no-open','--port','0'],{stdio:['ignore','pipe','inherit'],windowsHide:true})
 const closed=once(child,'close')

@@ -78,6 +78,7 @@ fn main() {
         assert_eq!(fs::read("input-0").unwrap(), b"synthetic");
     }
     if input.contains("slow-test-job") {
+        fs::write("slow-started", std::process::id().to_string()).unwrap();
         std::thread::sleep(Duration::from_secs(45));
     }
     let sum = if input.contains("sps-isolation-probe") {

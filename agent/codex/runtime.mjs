@@ -198,7 +198,7 @@ function launch({ provider, model, key, workFd, baseUrl, capacity }, transport) 
     throw new PublicError('离线测试实例不接受用户密钥和登录，请使用正式入口。')
   }
 
-  const env = { CODEX_HOME: '/private' }
+  const env = {}
   const config = [
     'model_auto_compact_token_limit=' + trigger(capacity ?? tokenWindow(provider, model)),
     'model_auto_compact_token_limit_scope="total"',
@@ -211,9 +211,24 @@ function launch({ provider, model, key, workFd, baseUrl, capacity }, transport) 
     'shell_environment_policy.inherit="core"',
     'shell_environment_policy.exclude=["SPS_*","CODEX_HOME"]',
     'allow_login_shell=false',
-    'default_permissions="sps"',
-    'permissions.sps.filesystem={":root"="read","/work"="write","/tmp"="write","/private"="deny"}',
-    'permissions.sps.network.enabled=false',
+    ...(sandbox.separateTools
+      ? [
+          'sandbox_mode="read-only"',
+          'features.shell_tool=false',
+          'features.view_image=false',
+          'features.shell_snapshot=false',
+          'features.hooks=false',
+          'features.apps=false',
+          'features.plugins=false',
+          'features.code_mode=false',
+          'project_doc_max_bytes=0',
+          ...(sandbox.appContainer ? ['windows.allow_mxc=false'] : []),
+        ]
+      : [
+          'default_permissions="sps"',
+          'permissions.sps.filesystem={":root"="read","/work"="write","/tmp"="write","/private"="deny"}',
+          'permissions.sps.network.enabled=false',
+        ]),
     'history.persistence="none"',
     'features.memories=false',
     'features.external_agent_memory_import=false',
@@ -263,7 +278,7 @@ function launch({ provider, model, key, workFd, baseUrl, capacity }, transport) 
     // without a matching prefix, so a lookalike never inherits an effort.
     const prefix = catalogData.models.find((entry) => model.startsWith(entry.slug))
     if (transport || (known.efforts.length ? prefix?.slug === model : !prefix)) {
-      config.push('model_catalog_json="/opt/models.json"')
+      config.push('model_catalog_json=' + JSON.stringify(sandbox.catalogPath(catalog)))
     } else if (known.defaultEffort) {
       // API defaults can differ from the same model's ChatGPT catalog default.
       config.push('model_reasoning_effort="' + known.defaultEffort + '"')

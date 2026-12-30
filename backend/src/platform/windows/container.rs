@@ -134,8 +134,8 @@ pub struct Process {
     job: OwnedHandle,
     _profile: Profile,
 }
-pub fn start(plugin: &Path, work: &Path) -> io::Result<Process> {
-    launch(Some(plugin), work, None)
+pub fn start(plugin: &Path, work: &Path, diagnostic: bool) -> io::Result<Process> {
+    launch(Some(plugin), work, None, diagnostic)
 }
 fn check_projected_tree(work: &Path) -> io::Result<()> {
     let mut dirs = vec![work.to_owned()];
@@ -167,12 +167,13 @@ pub fn command(work: &Path, cmd: &str, out: &std::fs::File) -> io::Result<Proces
     {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    launch(None, normal, Some((cmd, out)))
+    launch(None, normal, Some((cmd, out)), false)
 }
 fn launch(
     plugin: Option<&Path>,
     work: &Path,
     shell: Option<(&str, &std::fs::File)>,
+    diagnostic: bool,
 ) -> io::Result<Process> {
     let name = win::wide(format!(
         "Specelys.Task.{:032x}",
@@ -273,6 +274,7 @@ fn launch(
         ));
         let mut command = win::wide(match shell {
             Some((cmd, _)) => format!("\"{}\" /D /S /V:OFF /C \"{}\"", executable.display(), cmd),
+            None if diagnostic => format!("\"{}\" --sps-check-guest", executable.display()),
             None => format!("\"{}\"", executable.display()),
         });
         win::check(CreateProcessW(

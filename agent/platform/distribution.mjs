@@ -8,7 +8,9 @@ import archives from './archives.json' with { type: 'json' }
 import { host } from './target.mjs'
 
 export const root = fileURLToPath(new URL('../../package.json', import.meta.url))
-export const app = dirname(root)
+// Expand the user's npm prefix once (including Windows 8.3 account names).
+// Every runtime entry below this canonical root must still be link-free.
+export const app = realpathSync.native(dirname(root))
 export function runtimeLock(target = host) {
   if (!target.native) return common
   if (archives.version !== common.version || archives.commit !== common.commit)

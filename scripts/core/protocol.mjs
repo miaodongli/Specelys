@@ -29,9 +29,9 @@ export const requests = {
     '',
   ],
   'thread/start': [
-    'modelProvider model cwd ephemeral developerInstructions dynamicTools.[].@function.type dynamicTools.[].@function.name dynamicTools.[].@function.description dynamicTools.[].@function.inputSchema',
+    'modelProvider model cwd ephemeral baseInstructions developerInstructions environments isolatedDynamicTools dynamicTools.[].@function.type dynamicTools.[].@function.name dynamicTools.[].@function.description dynamicTools.[].@function.inputSchema',
     'ThreadStartResponse',
-    'thread.id modelProvider model cwd sandbox.@workspaceWrite.type sandbox.@workspaceWrite.networkAccess',
+    'thread.id modelProvider model cwd isolatedDynamicTools sandbox.@readOnly.type sandbox.@readOnly.networkAccess sandbox.@workspaceWrite.type sandbox.@workspaceWrite.networkAccess',
   ],
   'thread/compact/start': ['threadId', 'ThreadCompactStartResponse', ''],
   'thread/inject_items': ['threadId items.[]', 'ThreadInjectItemsResponse', ''],
@@ -101,6 +101,10 @@ export const switches = [
   'standalone_web_search',
   'api_key_model_discovery',
   'image_generation',
+  'shell_tool',
+  'view_image',
+  'shell_snapshot',
+  'hooks',
 ]
 const settings = [
   'forced_login_method',
@@ -113,6 +117,9 @@ const settings = [
   'shell_environment_policy.exclude.[]',
   'allow_login_shell',
   'default_permissions',
+  'sandbox_mode',
+  'project_doc_max_bytes',
+  'windows.allow_mxc',
   'permissions',
   'history.persistence',
   'memories.use_memories',

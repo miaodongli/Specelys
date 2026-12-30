@@ -160,6 +160,10 @@
       "useSearchMcp"
     ]
   },
+  "thread/start params baseInstructions": {
+    "direction": "send",
+    "type": "null|string"
+  },
   "thread/start params cwd": {
     "direction": "send",
     "type": "null|string"
@@ -236,9 +240,19 @@
     ],
     "experimental": true
   },
+  "thread/start params environments": {
+    "direction": "send",
+    "type": "array|null",
+    "experimental": true
+  },
   "thread/start params ephemeral": {
     "direction": "send",
     "type": "boolean|null"
+  },
+  "thread/start params isolatedDynamicTools": {
+    "direction": "send",
+    "type": "boolean",
+    "experimental": true
   },
   "thread/start params model": {
     "direction": "send",
@@ -282,6 +296,11 @@
     "direction": "receive",
     "type": "string"
   },
+  "thread/start result isolatedDynamicTools": {
+    "direction": "receive",
+    "type": "boolean",
+    "experimental": true
+  },
   "thread/start result model": {
     "direction": "receive",
     "type": "string"
@@ -302,6 +321,28 @@
     ],
     "required": [
       "type"
+    ]
+  },
+  "thread/start result sandbox.@readOnly": {
+    "direction": "receive",
+    "type": "object",
+    "keys": [
+      "networkAccess",
+      "type"
+    ],
+    "required": [
+      "type"
+    ]
+  },
+  "thread/start result sandbox.@readOnly.networkAccess": {
+    "direction": "receive",
+    "type": "boolean"
+  },
+  "thread/start result sandbox.@readOnly.type": {
+    "direction": "receive",
+    "type": "string",
+    "enum": [
+      "readOnly"
     ]
   },
   "thread/start result sandbox.@workspaceWrite": {
@@ -3216,6 +3257,10 @@
     "direction": "send",
     "type": "boolean"
   },
+  "config features.hooks": {
+    "direction": "send",
+    "type": "boolean"
+  },
   "config features.image_generation": {
     "direction": "send",
     "type": "boolean"
@@ -3293,7 +3338,19 @@
       "additionalProperties=false"
     ]
   },
+  "config features.shell_snapshot": {
+    "direction": "send",
+    "type": "boolean"
+  },
+  "config features.shell_tool": {
+    "direction": "send",
+    "type": "boolean"
+  },
   "config features.standalone_web_search": {
+    "direction": "send",
+    "type": "boolean"
+  },
+  "config features.view_image": {
     "direction": "send",
     "type": "boolean"
   },
@@ -3494,6 +3551,23 @@
     "direction": "send",
     "type": "object"
   },
+  "config project_doc_max_bytes": {
+    "direction": "send",
+    "type": "integer",
+    "limits": [
+      "format=uint",
+      "minimum=0"
+    ]
+  },
+  "config sandbox_mode": {
+    "direction": "send",
+    "type": "string",
+    "enum": [
+      "danger-full-access",
+      "read-only",
+      "workspace-write"
+    ]
+  },
   "config shell_environment_policy": {
     "direction": "send",
     "type": "object",
@@ -3563,6 +3637,21 @@
       "indexed",
       "live"
     ]
+  },
+  "config windows": {
+    "direction": "send",
+    "type": "object",
+    "keys": [
+      "allow_mxc",
+      "sandbox"
+    ],
+    "limits": [
+      "additionalProperties=false"
+    ]
+  },
+  "config windows.allow_mxc": {
+    "direction": "send",
+    "type": "boolean"
   },
   "config profile": {
     "direction": "send",

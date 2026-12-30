@@ -33,7 +33,8 @@ impl Workspace {
         self.private.close()
     }
     pub(crate) fn start(&self, plugin: &Path, args: &[impl AsRef<OsStr>]) -> io::Result<Worker> {
-        if !args.is_empty() {
+        let diagnostic = args.len() == 1 && args[0].as_ref() == OsStr::new("--sps-check-guest");
+        if !args.is_empty() && !diagnostic {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let copy = self.private.path().join("plugin");
@@ -44,7 +45,7 @@ impl Workspace {
             return Err(io::ErrorKind::InvalidData.into());
         }
         fs::rename(source, copy.join("run.exe"))?;
-        container::start(&copy, &self.job).map(Worker)
+        container::start(&copy, &self.job, diagnostic).map(Worker)
     }
 }
 fn copy_package(src: &Path, to: &Path, depth: usize, budget: &mut u64) -> io::Result<()> {

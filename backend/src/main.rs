@@ -24,8 +24,14 @@ use tower_http::services::ServeDir;
 const GUI_CSP: &str = "sandbox allow-scripts; default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
 const CSP: &str = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 
+fn main() -> io::Result<()> {
+    if platform::diagnostic::run()? {
+        return Ok(());
+    }
+    serve()
+}
 #[tokio::main]
-async fn main() -> io::Result<()> {
+async fn serve() -> io::Result<()> {
     let root = PathBuf::from(env::var_os("SPS_WEB_ROOT").unwrap_or_default());
     if !root.is_dir() || !root.join("index.html").is_file() {
         return Err(io::Error::other("找不到 SPS 网页资源，请检查安装包。"));

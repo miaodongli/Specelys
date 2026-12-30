@@ -4,6 +4,9 @@
 import { spawn } from 'node:child_process'
 import { join, dirname } from 'node:path'
 import { privateHome } from '../vault.mjs'
+export const separateTools = false
+export const appContainer = false
+export const catalogPath = () => '/opt/models.json'
 export const stopped = 'SPS 内置 Agent 已退出，请检查 Linux 用户命名空间和 bubblewrap。'
 export function spawnIsolated({
   root,

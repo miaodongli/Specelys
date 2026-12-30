@@ -10,6 +10,7 @@ mod bridge;
 #[cfg_attr(unix, path = "unix/control.rs")]
 #[cfg_attr(windows, path = "windows/control.rs")]
 mod control;
+pub(crate) mod diagnostic;
 #[cfg_attr(unix, path = "unix/files.rs")]
 #[cfg_attr(windows, path = "windows/files.rs")]
 pub(crate) mod files;

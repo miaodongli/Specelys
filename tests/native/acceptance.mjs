@@ -2,7 +2,7 @@
 // separate so a shared UI state cannot masquerade as a fresh installation.
 import {run,button,tool,call,discover,local} from '../browser-driver.mjs'
 import {join} from 'node:path'
-import {readFileSync,copyFileSync,mkdirSync} from 'node:fs'
+import {readFileSync,copyFileSync,mkdirSync,readdirSync,existsSync} from 'node:fs'
 import {createHash} from 'node:crypto'
 import assert from 'node:assert/strict'
 
@@ -72,7 +72,37 @@ await run(async({page,ctx,btn,project,info,connect,submit,models,visit,shot})=>{
   await button(counter,'求和').click()
   await counter.locator('output').filter({hasText:'42'}).waitFor()
   await shot('01-independent-compute')
+  const testRoot=process.platform==='win32'?join(info.home,'.specelys','tmp'):join(info.home,'test-temp')
+  const jobs=()=>readdirSync(testRoot).filter(x=>x.startsWith('sps-plugin-'))
+  const until=async(check)=>{
+    const end=Date.now()+15000
+    do {
+      if(check()) return
+      await new Promise(r=>setTimeout(r,60))
+    } while (Date.now()<end)
+    assert.fail('原生任务未启动或取消后未回收')
+  }
+  await until(()=>jobs().length===0)
+  await button(counter,'慢任务').click()
+  const started=()=>join(testRoot,jobs()[0]||'none','job','slow-started')
+  await until(()=>existsSync(started()) && readFileSync(started(),'ascii').length>0)
+  const pid=Number(readFileSync(started(),'ascii'))
+  assert(Number.isSafeInteger(pid) && pid>0)
+  // Linux reports a PID in the worker namespace. Other systems use host PIDs.
+  if(process.platform!=='linux')process.kill(pid,0)
+  const active=await installed('counter')
+  const candidate=file('counter-1.2.0')
+  const response=await page.request.post(info.url+'api/plugins/import?'+new URLSearchParams({
+    generation:active.generation,plugin:'counter',digest:digest(candidate),
+  }),{headers:{'X-SPS':'workbench','Origin':new URL(info.url).origin,'Content-Type':'application/gzip'},
+    data:readFileSync(candidate)})
+  assert.equal(response.status(),409)
+  assert.equal((await installed('counter')).generation,active.generation)
   await btn('关闭工作台').click()
+  await btn('停止计算').click()
+  await until(()=>jobs().length===0)
+  if(process.platform!=='linux')assert.throws(()=>process.kill(pid,0),{code:'ESRCH'})
+  console.log('Busy package replacement denied, slow worker canceled and private lease reclaimed')
   await page.getByRole('heading',{name:'独立开始'}).waitFor()
   await btn('回到对话').click()
   // Give the Agent a single, explicitly quoted archive next to a decoy.

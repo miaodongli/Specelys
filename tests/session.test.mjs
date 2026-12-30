@@ -264,6 +264,39 @@ test('模型、服务商或沙箱与要求不符时停止，不能把首条消�
   }
 })
 
+test('隔离动态工具需要空环境和明确的只读、无网络回执，失败不能发送用户内容', async () => {
+  const valid = {
+    cwd: 'empty',
+    sandbox: { type: 'readOnly', networkAccess: false },
+    isolatedDynamicTools: true,
+  }
+  for (const change of [
+    { isolatedDynamicTools: undefined },
+    { isolatedDynamicTools: false },
+    { cwd: 'project' },
+    { sandbox: { type: 'workspaceWrite', networkAccess: false } },
+    { sandbox: { type: 'readOnly', networkAccess: true } },
+    { sandbox: { type: 'readOnly' } },
+    null,
+  ]) {
+    const { runtime, session } = fixture()
+    runtime.child = { spsCwd: 'empty' }
+    runtime.threadOverrides = { ...valid, ...change }
+    if (change) {
+      await assert.rejects(session.turn(query), /未能核实/)
+      assert.deepEqual(runtime.requests.map((r) => r.method), ['thread/start'])
+    } else {
+      await session.turn(query)
+      assert.deepEqual(runtime.requests.map((r) => r.method), ['thread/start', 'turn/start'])
+      runtime.complete()
+    }
+    const start = runtime.requests[0].params
+    assert.deepEqual(start.environments, [])
+    assert.equal(start.isolatedDynamicTools, true)
+    assert.equal(start.cwd, 'empty')
+  }
+})
+
 test('会话不能复用已更换的账号、密钥或模型，指令不得携带当前密钥', async () => {
   const { session, runtime } = fixture()
   await assert.rejects(session.turn({ ...query, text: query.key }), /密钥/)

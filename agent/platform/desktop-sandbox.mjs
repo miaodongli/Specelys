@@ -7,9 +7,14 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { windows, native } from './native.mjs'
 import { privateHome } from './vault.mjs'
+// The protocol adapter owns all Core flags. Expose only the capabilities
+// and paths available to this process.
+export const separateTools=true
+export const appContainer=windows
+export const catalogPath=path=>path
 export const stopped = 'SPS 内置 Agent 已退出，请检查本机平台组件和运行权限。'
 
-export function spawnIsolated({root,roles,catalog,account,command,variables,diagnostics}) {
+export function spawnIsolated({root,roles,account,command,variables,diagnostics}) {
   const base=realpathSync(process.env.SPS_TRANSFER || tmpdir())
   const container=mkdtempSync(join(base,'agent-'))
   const tmp=join(container,'tmp')
@@ -28,21 +33,7 @@ export function spawnIsolated({root,roles,catalog,account,command,variables,diag
       TEMP:tmp,TMP:tmp, SystemRoot:dirname(system), WINDIR:dirname(system),
       PATH:system, ComSpec:join(system,'cmd.exe')})
   }
-  // Use a read-only bootstrap and a completely empty tool environment. In
-  // particular, neither the private SPS directory nor a real path is a model cwd.
-  const args=[]
-  for(let i=0;i<command.length;i++){
-    if(command[i]==='-c'){
-      const value=command[++i]
-      if(/^(?:default_permissions|permissions\.sps\.)/.test(value))continue
-      args.push('-c',value.startsWith('model_catalog_json=')?'model_catalog_json='+JSON.stringify(catalog):value)
-    } else args.push(command[i])
-  }
-  for(const value of ['sandbox_mode="read-only"','features.shell_tool=false','features.view_image=false',
-    'features.shell_snapshot=false','features.hooks=false','features.plugins=false','features.apps=false',
-    'features.multi_agent=false','features.code_mode=false','project_doc_max_bytes=0',
-    ...(windows?['windows.allow_mxc=false']:[])])args.push('-c',value)
-  const child=spawn(join(root,roles.entrypoint),args,{cwd:empty,env,windowsHide:true,
+  const child=spawn(join(root,roles.entrypoint),command,{cwd:empty,env,windowsHide:true,
     stdio:['pipe','pipe',diagnostics?'inherit':'ignore']})
   child.spsCwd=empty
   child.once('close',()=>{

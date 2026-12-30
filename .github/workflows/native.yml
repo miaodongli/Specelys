@@ -183,7 +183,11 @@ jobs:
       - name: Test installed CLI, clean data and browser
         env:
           SPS_TEST_BROWSER: '1'
+          SPS_CHROMIUM: '1'
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
           SPS_TEST_PLUGINS: ${{ github.workspace }}/probes
         run: |
           npm install --ignore-scripts --no-fund --no-audit --no-save playwright@1.66.1
+          node node_modules/playwright/cli.js install --only-shell chromium
           node tests/platform/npm-loopback.mjs dist

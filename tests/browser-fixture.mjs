@@ -39,6 +39,8 @@ if (seed) {
   mkdirSync(join(home, '.specelys'), { recursive: true, mode: 0o700 })
   copyFileSync(seed, join(home, '.specelys/library.sqlite'))
 }
+const jobRoot = join(home, 'test-temp')
+mkdirSync(jobRoot, {mode:0o700})
 const project = join(home, 'lab')
 mkdirSync(project)
 mkdirSync(join(project, 'results'))
@@ -239,7 +241,7 @@ do {
       PATH: native ? [dirname(process.execPath),join(process.env.SystemRoot,'System32')].join(';') : dirname(process.execPath) + ':/usr/bin:/bin',
       ...(native?{USERPROFILE:home,SystemRoot:process.env.SystemRoot,WINDIR:process.env.SystemRoot,
         APPDATA:process.env.APPDATA,LOCALAPPDATA:process.env.LOCALAPPDATA,TEMP:process.env.TEMP,TMP:process.env.TMP}:{}),
-      ...(process.platform==='darwin'?{TMPDIR:process.env.TMPDIR}:{}),
+      ...(!native?{TMPDIR:jobRoot}:{}),
       HOME: home,
       LANG: 'C.UTF-8',
       ...(port === 'default' ? {} : { SPS_PORT: port }),
