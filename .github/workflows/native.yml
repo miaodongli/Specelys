@@ -60,6 +60,30 @@ jobs:
             bin/sps-native.node
           if-no-files-found: error
           retention-days: 1
+      - name: Verify real CLI and native service
+        run: |
+          npm ci --no-fund --no-audit
+          npm run build:web
+          node tests/native/smoke.mjs bin/sps.mjs
+      - name: Rust tests including native worker
+        env:
+          SPS_WEB_ROOT: ${{ github.workspace }}/web-dist
+          SPS_VENDOR: ${{ github.workspace }}/vendor
+        run: cargo test --release --locked --manifest-path backend/Cargo.toml
+      - name: Diagnose synthetic worker startup on Darwin
+        if: failure() && runner.os == 'macOS'
+        shell: bash
+        run: |
+          /usr/bin/log show --last 3m --style compact --predicate 'eventMessage CONTAINS "Sandbox: run(" OR eventMessage CONTAINS "Sandbox: worker-test("' | tail -35 || true
+          python3 - <<'PY'
+          import json,pathlib
+          for p in (pathlib.Path.home()/'Library/Logs/DiagnosticReports').glob('run-*.ips'):
+              try:
+                  x=json.loads(p.read_text().split('\n',1)[1])
+                  print(x.get('exception'),x.get('termination'))
+                  print([f.get('symbol') for t in x.get('threads',[]) if t.get('triggered') for f in t.get('frames',[])[:12]])
+              except Exception: pass
+          PY
       - name: Package verified native components
         run: npm run pack:platform
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
@@ -69,8 +93,3 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
-      - name: Rust tests including native worker
-        env:
-          SPS_WEB_ROOT: ${{ github.workspace }}/web-dist
-          SPS_VENDOR: ${{ github.workspace }}/vendor
-        run: cargo test --release --locked --manifest-path backend/Cargo.toml

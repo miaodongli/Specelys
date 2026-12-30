@@ -5,8 +5,21 @@ use std::{
     time::Duration,
 };
 fn main() {
-    let input = fs::read_to_string("request.json").expect("request");
+    // Diagnostic codes are independent of localized OS messages. No private
+    // paths or file contents go to the parent or CI logs.
+    std::panic::set_hook(Box::new(|info| {
+        let line = info.location().map(|p| p.line()).unwrap_or(0);
+        std::process::exit(100 + line as i32);
+    }));
+    let input = fs::read_to_string("request.json").unwrap_or_else(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => std::process::exit(61),
+        std::io::ErrorKind::PermissionDenied => std::process::exit(62),
+        _ => std::process::exit(63),
+    });
     if input.contains("sps-isolation-probe") {
+        if let Err(e) = fs::write("step", b"start") {
+            std::process::exit(70 + e.raw_os_error().unwrap_or(0));
+        }
         let p = fs::read_to_string("probe").unwrap();
         let mut lines = p.lines();
         let address: SocketAddr = lines.next().unwrap().parse().unwrap();

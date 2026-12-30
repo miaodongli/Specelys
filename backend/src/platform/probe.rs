@@ -76,8 +76,9 @@ fn native_worker_reads_only_delivered_input_and_cannot_connect() {
     };
     assert!(
         result.status.success(),
-        "native worker exit {}",
-        result.status
+        "native worker exit {}, entered main: {}",
+        result.status,
+        task.path().join("step").is_file()
     );
     drop(worker);
     let mut body = String::new();

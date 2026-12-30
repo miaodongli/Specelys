@@ -3,7 +3,7 @@
 // project path. Only the outer provider transport has network access.
 import { spawn } from 'node:child_process'
 import { join, dirname } from 'node:path'
-import { privateHome } from './vault.mjs'
+import { privateHome } from '../vault.mjs'
 export const stopped = 'SPS 内置 Agent 已退出，请检查 Linux 用户命名空间和 bubblewrap。'
 export function spawnIsolated({
   root,

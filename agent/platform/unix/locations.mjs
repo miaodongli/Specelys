@@ -18,6 +18,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import manifest from '../../../package.json' with { type: 'json' }
 import { PublicError } from '../../errors.mjs'
+import { darwin } from '../native.mjs'
 const bad = (message = '本机项目或会话信息无效。') => {
   throw new PublicError(message)
 }
@@ -76,6 +77,7 @@ const sameOrBelow = (path, dir) => path === dir || path.startsWith(dir + '/')
 // WSL 1 uses drvfs. WSL 2 presents each drive over 9p. An abandoned /mnt/x
 // directory, a network share, or an unrelated Linux mount isn't a local disk.
 function drives() {
+  if (darwin) return []
   const mounted = new Map()
   let info
   try {
@@ -106,8 +108,9 @@ function restricted(path, disk) {
     )
   )
     return true
+  if (darwin && ['/System','/Library','/private/etc','/private/var/db'].some(p=>sameOrBelow(path,p)))return true
   const parts = disk ? path.slice(disk.path.length + 1).split('/') : path.split('/')
-  return parts.some((name) => secrets.has(disk ? name.toLowerCase().replace(/[. ]+$/, '') : name))
+  return parts.some((name) => secrets.has(disk||darwin ? name.toLowerCase().replace(/[. ]+$/, '') : name))
 }
 function nativePath(input, disks) {
   if (typeof input !== 'string' || !input.trim() || input.includes('\0') || input.length > 4096)
@@ -122,7 +125,7 @@ function nativePath(input, disks) {
     path = join(disk.path, resolve('/', path.slice(2).replaceAll('\\', '/')))
   }
   if (path === '~' || path.startsWith('~/')) path = join(home(), path.slice(1))
-  if (!isAbsolute(path)) bad('请使用完整的 Ubuntu 或 Windows 文件夹路径。')
+  if (!isAbsolute(path)) bad(darwin?'请使用完整的 macOS 文件夹路径。':'请使用完整的 Ubuntu 或 Windows 文件夹路径。')
   return resolve(path)
 }
 function canonical(input, disks) {
@@ -152,14 +155,14 @@ function places(disks) {
     }
   }
   for (const disk of disks) add('drive', display(disk.path, disk), disk.path)
-  add('root', 'Ubuntu 根目录', '/')
+  add('root', darwin?'macOS 根目录':'Ubuntu 根目录', '/')
   add('home', '主目录', process.env.HOME)
   add('start', '启动目录', process.env.SPS_START_DIRECTORY)
   return roots
 }
 function breadcrumbs(path, disk) {
   let current = disk?.path || '/'
-  const crumbs = [{ name: disk ? display(current, disk) : 'Ubuntu 根目录', path: current }]
+  const crumbs = [{ name: disk ? display(current, disk) : darwin?'macOS 根目录':'Ubuntu 根目录', path: current }]
   for (const name of path.slice(current.length).split('/').filter(Boolean)) {
     current = join(current, name)
     crumbs.push({ name, path: current })
@@ -303,7 +306,7 @@ function verifyLegacy(row, root, disk, workIdentity) {
   const fd = openSync(row.path, directoryFlags)
   try {
     const child = directoryStat(row.work)
-    const fromParent = lstatSync('/proc/self/fd/' + fd + '/' + name, { bigint: true })
+    const fromParent = lstatSync(darwin ? join(row.path,name) : '/proc/self/fd/' + fd + '/' + name, { bigint: true })
     if (!sameDirectory(child, fromParent) || !sameDirectory(root, fstatSync(fd, { bigint: true })))
       bad(changed)
     if (child.dev !== root.dev || (child.birthtimeNs > 0n && root.birthtimeNs > child.birthtimeNs))
@@ -337,7 +340,7 @@ export function checkIdentity(row, disks) {
 export function resolveProject(input, disks) {
   const path = canonical(input, disks)
   const disk = driveAt(path, disks)
-  if (path === '/') bad('请选择具体项目目录，不能把整个 Ubuntu 系统作为工作区。')
+  if (path === '/') bad('请选择具体项目目录，不能把整个系统作为工作区。')
   let root
   try {
     root = directoryStat(path)

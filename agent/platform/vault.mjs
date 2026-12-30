@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, randomUUID, createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
+import { native, windows, darwin } from './native.mjs'
 import { spawnSync } from 'node:child_process'
 import {
   closeSync,
@@ -17,7 +18,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
-import { PublicError } from '../../errors.mjs'
+import { PublicError } from '../errors.mjs'
 const ps = '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'
 const storageProblem = '无法读写本机连接，请检查 SPS 目录、文件权限和所有者。'
 const error = (message) => new PublicError(message)
@@ -30,6 +31,17 @@ function keyName(provider) {
   return provider + '.json'
 }
 // Never inherit a Codex home or follow links out of SPS's private Linux directory.
+function checkDirectory(path,create) {
+  if (windows) {
+    if (!create && !existsSync(path)) return false
+    native.ensurePrivate(path,create)
+  } else if (create) mkdirSync(path, { recursive:true, mode:0o700 })
+  const st=lstatSync(path,{throwIfNoEntry:false})
+  if (!st) return false
+  if (!st.isDirectory() || (!windows && (st.uid!==process.getuid() || st.mode & 0o077)) ||
+      realpathSync(path)!==path) throw error(storageProblem)
+  return true
+}
 function privateDir(create = false) {
   const home = process.env.HOME
   if (!home || !isAbsolute(home) || realpathSync(home) !== resolve(home))
@@ -37,11 +49,7 @@ function privateDir(create = false) {
   let dir = home
   for (const name of ['.specelys', 'connections']) {
     dir = join(dir, name)
-    if (create) mkdirSync(dir, { recursive: true, mode: 0o700 })
-    const st = lstatSync(dir, { throwIfNoEntry: false })
-    if (!st) return
-    if (!st.isDirectory() || st.uid !== process.getuid() || st.mode & 0o077)
-      throw error(storageProblem)
+    if (!checkDirectory(dir,create)) return
   }
   return dir
 }
@@ -51,12 +59,9 @@ function privateDir(create = false) {
 function loginId() {
   privateDir()
   const dir = join(process.env.HOME, '.specelys', 'chatgpt')
-  const parent = lstatSync(dir, { throwIfNoEntry: false })
-  if (!parent) return
-  if (!parent.isDirectory() || parent.uid !== process.getuid() || parent.mode & 0o077)
-    throw error(storageProblem)
+  if (!checkDirectory(dir,false)) return
   const st = lstatSync(join(dir, 'auth.json'), { bigint: true, throwIfNoEntry: false })
-  if (!st?.isFile() || !st.size || st.nlink !== 1n || st.uid !== BigInt(process.getuid())) return
+  if (!st?.isFile() || !st.size || st.nlink !== 1n || (!windows && st.uid !== BigInt(process.getuid()))) return
   return createHash('sha256')
     .update([st.dev, st.ino, st.ctimeNs, st.mtimeNs].join(':'))
     .digest('hex')
@@ -72,13 +77,13 @@ export function readSecret(provider) {
   }
 }
 function privateJson(path, limit) {
+  if (windows && existsSync(path)) native.ensurePrivate(path,false)
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const st = fstatSync(fd)
     if (
       !st.isFile() ||
-      st.uid !== process.getuid() ||
-      st.mode & 0o077 ||
+      (!windows && (st.uid !== process.getuid() || st.mode & 0o077)) ||
       st.nlink !== 1 ||
       st.size > limit
     )
@@ -100,13 +105,14 @@ export function connectionNames() {
 // short compare-and-rename transaction is serialized, never the network request.
 export function update(provider, previous, next, guard) {
   const dir = privateDir(true)
-  const lock = openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
+  const lease = native?.lock(join(dir,".writer"))
+  const lock = windows ? undefined : openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
   try {
-    const result = spawnSync('/usr/bin/flock', ['-w', '3', '3'], {
+    const result = !lease && spawnSync('/usr/bin/flock', ['-w', '3', '3'], {
       stdio: ['ignore', 'ignore', 'ignore', lock],
       timeout: 4000,
     })
-    if (result.status !== 0) throw error('等待本机连接写入超时，请重试。')
+    if (!lease && result.status !== 0) throw error('等待本机连接写入超时，请重试。')
     guard()
     const dest = join(dir, keyName(provider))
     if (!next) {
@@ -127,15 +133,17 @@ export function update(provider, previous, next, guard) {
         throw e
       }
     }
-    fsyncSync(lock)
+    if (lock!==undefined) fsyncSync(lock)
   } finally {
-    closeSync(lock)
+    lease?.close()
+    if (lock!==undefined) closeSync(lock)
   }
 }
 
 function dpapi(provider, operation, value) {
   // Only fixed operations and validated provider labels enter PowerShell source.
   keyName(provider)
+  if(windows) return native.protect(Buffer.from(value,'base64'),Buffer.from('specelys/v1/'+provider),operation==='Protect').toString('base64')
   const script = [
     '$ErrorActionPreference="Stop"',
     'Add-Type -AssemblyName System.Security',
@@ -165,8 +173,35 @@ function dpapi(provider, operation, value) {
   return out.stdout
 }
 
+// macOS stores a random wrapping key in the login keychain, so record replacement
+// and rollback still use the same atomic local file transaction as other platforms.
+function keychain(provider,value,encrypt){
+  keyName(provider)
+  const dir=privateDir(true)
+  const id=createHash('sha256').update(dir).digest('hex')
+  const lock=native.lock(join(dir,'.keychain-init'))
+  let key
+  try{
+    key=native.wrappingKey(id,encrypt,randomBytes(32))
+    const aad=Buffer.from('specelys/v1/'+provider)
+    if(encrypt) {
+      const iv=randomBytes(12)
+      const enc=createCipheriv('aes-256-gcm',key,iv)
+      enc.setAAD(aad)
+      return Buffer.concat([iv,enc.update(value,'utf8'),enc.final(),enc.getAuthTag()]).toString('base64')
+    }
+    const data=Buffer.from(value,'base64')
+    if (data.length<=28) throw error(storageProblem)
+    const dec=createDecipheriv('aes-256-gcm',key,data.subarray(0,12))
+    dec.setAAD(aad)
+    dec.setAuthTag(data.subarray(-16))
+    return Buffer.concat([dec.update(data.subarray(12,-16)),dec.final()]).toString('utf8')
+  }catch{throw error('无法使用 macOS 登录钥匙串，请检查本机解锁状态。')}
+  finally{key?.fill(0);lock.close()}
+}
 export { loginId }
 export function openSecret(record) {
+  if (darwin && record.storage==='keychain')return keychain(record.provider,record.secret,false)
   if (record.storage === 'dpapi')
     return Buffer.from(dpapi(record.provider, 'Unprotect', record.secret), 'base64').toString(
       'utf8',
@@ -174,20 +209,24 @@ export function openSecret(record) {
   if (record.storage === 'file') return record.secret
   throw error(storageProblem)
 }
-export const supported = (record) => ['dpapi', 'file'].includes(record.storage)
+export const supported = (record) => (windows?['dpapi']:darwin?['keychain']:['dpapi','file']).includes(record.storage)
 export const plaintext = (record) => record.storage === 'file'
 export function storageMode(previous) {
-  const storage = existsSync(ps) ? 'dpapi' : 'file'
+  if (darwin) return 'keychain'
+  const storage = windows || existsSync(ps) ? 'dpapi' : 'file'
   if (storage === 'file' && previous?.storage === 'dpapi')
     throw error('请先恢复 Windows DPAPI 加密服务。')
   return storage
 }
 export function seal(provider, storage, data) {
+  if (darwin && storage==='keychain') return keychain(provider,data,true)
   if (storage === 'dpapi') return dpapi(provider, 'Protect', Buffer.from(data).toString('base64'))
   if (storage === 'file') return data
   throw error(storageProblem)
 }
 export function notice(plaintext) {
+  if (darwin) return 'API 密钥由 macOS 登录钥匙串保护。'
+  if (windows) return 'API 密钥由当前 Windows 用户的 DPAPI 保护。'
   const storage = existsSync(ps)
     ? 'API 密钥使用 Windows 当前用户的 DPAPI 加密保存在本机。'
     : '本机无法使用 Windows DPAPI，保存时密钥会以明文写入私有目录（目录 0700，文件 0600）。'
@@ -201,15 +240,8 @@ export function privateHome() {
   const home = process.env.HOME
   if (!home || !isAbsolute(home)) throw error(storageProblem)
   const dir = join(home, '.specelys', 'chatgpt')
-  mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const st = lstatSync(dir)
-  if (
-    !st.isDirectory() ||
-    st.uid !== process.getuid() ||
-    st.mode & 0o077 ||
-    realpathSync(dir) !== dir
-  )
-    throw new PublicError('请检查 SPS 登录目录的所有者与私密权限。')
+  checkDirectory(join(home,'.specelys'),true)
+  checkDirectory(dir,true)
   return dir
 }
 export function hasLogin() {

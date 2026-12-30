@@ -2,44 +2,25 @@
 // caller's project path as a substitute for a failed descriptor operation.
 import { tmpdir } from 'node:os'
 import {
-  closeSync,
-  constants,
   fstatSync,
   statfsSync,
   lstatSync,
-  openSync,
   readdirSync,
   read,
   readFileSync,
-  mkdirSync,
   mkdtempSync,
   rmSync,
   readSync,
 } from 'node:fs'
-import { isAbsolute, resolve, relative, join, dirname, basename } from 'node:path'
+import { isAbsolute, resolve, relative, join, dirname, basename, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { createHash, randomUUID } from 'node:crypto'
-import {
-  copyFileSync,
-  linkSync,
-  renameSync,
-  unlinkSync,
-  realpathSync,
-  fsyncSync,
-  writeFileSync,
-  chmodSync,
-} from 'node:fs'
+import { realpathSync, openSync, fsyncSync, unlinkSync, writeSync, closeSync as closeFile } from 'node:fs'
+import { windows, darwin,winName } from './native.mjs'
+import { ArtifactError, pinRoot, child, close as closeSync, stat, checkedPath, fdPath, openInputAt, samePath, makeDir, unlink, publish, stageFile, ensureRoot } from './handles.mjs'
+export { ArtifactError }
 
 const readBytes = promisify(read)
-const flags = constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW | constants.O_NOCTTY
-const directory = flags | constants.O_DIRECTORY
-const fdPath = (fd, entry = '') => {
-  if (entry === '.' || entry === '..' || entry.includes('/')) throw new ArtifactError('unsafe_file')
-  return '/proc/self/fd/' + fd + '/' + entry
-}
-const stat = (fd) => fstatSync(fd, { bigint: true })
-
-export class ArtifactError extends Error {}
 export const release = closeSync
 export const readAt = readSync
 export const localIdentity = (st) => [st.dev, st.ino, st.birthtimeNs].join(':')
@@ -66,7 +47,11 @@ export function temporary() {
   }
 }
 export function overlaps(a, b) {
-  return a === b || a.startsWith(b + '/') || b.startsWith(a + '/')
+  if (windows || darwin) {
+    a = a.toLowerCase().normalize('NFC')
+    b = b.toLowerCase().normalize('NFC')
+  }
+  return a === b || a.startsWith(b + sep) || b.startsWith(a + sep)
 }
 
 // A single path component per open, relative to a pinned directory descriptor.
@@ -75,7 +60,7 @@ export function descend(root, parts) {
   let parent = root
   try {
     for (const part of parts) {
-      const next = openSync(fdPath(parent, part), directory)
+      const next = child(parent, part)
       if (parent !== root) closeSync(parent)
       parent = next
     }
@@ -94,7 +79,7 @@ export function openFile(root, parts) {
     const entry = lstatSync(file, { bigint: true })
     if (!entry.isFile() || entry.nlink !== 1n || entry.dev !== stat(root).dev)
       throw new ArtifactError('unsafe_file')
-    const fd = openSync(file, flags)
+    const fd = openInputAt(parent,name)
     try {
       const current = stat(fd)
       if (
@@ -135,14 +120,14 @@ export async function snapshot({ fd, current, name }, signal) {
 
 export function pinnedDirectory(workspace, fd, parts) {
   if (
-    realpathSync('/proc/self/fd/' + fd) !== resolve(workspace.path, ...parts) ||
+    !samePath(checkedPath(fd),resolve(workspace.path, ...parts)) ||
     stat(fd).dev !== stat(workspace.fd).dev
   )
     throw new ArtifactError('unsafe_file')
 }
 
 export function verifyFile(ws, path, file, expected) {
-  if (realpathSync('/proc/self/fd/' + file.fd) !== resolve(ws.path, path))
+  if (!samePath(checkedPath(file.fd),resolve(ws.path, path)))
     throw new ArtifactError('unsafe_file')
   if (expected && fileVersion(file.current) !== fileVersion(expected))
     throw new ArtifactError('file_changed')
@@ -174,12 +159,8 @@ export class PinnedRoot {
       throw new Error('invalid workspace')
     this.path = path
     this.masks = []
-    const root = openSync('/', directory)
-    try {
-      this.fd = descend(root, path.slice(1).split('/'))
-    } finally {
-      closeSync(root)
-    }
+    ensureRoot(path)
+    this.fd = pinRoot(path)
   }
 
   // Use the same exclusions for the process namespace and local file handoff.
@@ -191,7 +172,7 @@ export class PinnedRoot {
       if (file?.isFile()) paths.push(resolve(this.path, name))
     }
     for (const path of new Set(paths)) {
-      const local = relative(this.path, path)
+      const local = relative(this.path, path).split(sep).join('/')
       const parts = local.split('/')
       if (!local || parts.includes('..') || isAbsolute(local))
         throw new Error('invalid protected path')
@@ -225,11 +206,11 @@ export function commit(workspace, parts, source, expected, recheck, mode, before
   const name = parts.pop()
   const parent = descend(workspace.fd, parts)
   const destination = fdPath(parent, name)
-  const stage = fdPath(parent, '.sps-' + randomUUID())
+  const stage = '.sps-' + randomUUID()
   let staged = false
   try {
     if (
-      realpathSync('/proc/self/fd/' + parent) !== resolve(workspace.path, ...parts) ||
+      !samePath(checkedPath(parent),resolve(workspace.path, ...parts)) ||
       stat(parent).dev !== stat(workspace.fd).dev
     )
       throw new ArtifactError('unsafe_file')
@@ -239,32 +220,20 @@ export function commit(workspace, parts, source, expected, recheck, mode, before
       const version = fileVersion(previous)
       if (expected !== version) return { conflict: true, version }
     } else if (expected != null) return { conflict: true }
-    if (Buffer.isBuffer(source)) writeFileSync(stage, source, { flag: 'wx', mode: 0o600 })
-    else copyFileSync(source, stage, constants.COPYFILE_EXCL)
+    stageFile(parent,stage,source,mode,beforeCommit)
     staged = true
-    if (mode !== undefined) chmodSync(stage, mode & 0o777)
-    const fd = openSync(stage, flags)
-    try {
-      fsyncSync(fd)
-      beforeCommit?.(stat(fd))
-    } finally {
-      closeSync(fd)
-    }
     recheck()
-    if (realpathSync('/proc/self/fd/' + parent) !== resolve(workspace.path, ...parts))
+    if (!samePath(checkedPath(parent),resolve(workspace.path, ...parts)))
       throw new ArtifactError('unsafe_file')
     if (previous) {
       const now = lstatSync(destination, { bigint: true })
       if (!now.isFile() || fileVersion(now) !== expected || now.nlink !== 1n)
         return { conflict: true }
-      renameSync(stage, destination)
-      staged = false
-    } else {
-      linkSync(stage, destination)
     }
+    staged = !publish(parent,stage,name,Boolean(previous))
     return { saved: true, path: resolve(workspace.path, ...parts, name) }
   } finally {
-    if (staged) unlinkSync(stage)
+    if (staged) unlink(parent, stage)
     if (parent !== workspace.fd) closeSync(parent)
   }
 }
@@ -282,11 +251,11 @@ export function parents(ws, file, markers) {
       dir.push(name)
       pinnedDirectory(ws, parent, dir.slice(0, -1))
       try {
-        mkdirSync(fdPath(parent, name), { mode: 0o700 })
+        makeDir(parent,name)
       } catch (e) {
         if (e.code !== 'EEXIST') throw e
       }
-      const next = openSync(fdPath(parent, name), directory)
+      const next = child(parent,name)
       if (parent !== ws.fd) closeSync(parent)
       parent = next
       if (marked(parent, markers)) throw new ArtifactError('unsafe_file')
@@ -320,7 +289,7 @@ export function walk(ws, { skip, skipDirectory, markers, tooLarge, index }, visi
   const seen = new Set()
   function list(fd, parts) {
     pinnedDirectory(ws, fd, parts)
-    const st = fstatSync(fd, { bigint: true })
+    const st = stat(fd)
     const key = String(st.dev) + ':' + st.ino
     if (seen.has(key)) return
     seen.add(key)
@@ -340,6 +309,7 @@ export function walk(ws, { skip, skipDirectory, markers, tooLarge, index }, visi
     }
     if (stamp) listings.set(key, { stamp, names })
     for (const name of names) {
+      if (windows && !winName(name)) continue
       const path = [...parts, name].join('/')
       if (skip(name, path)) continue
       if (++count > 100000 || parts.length > 80) throw tooLarge()
@@ -349,7 +319,7 @@ export function walk(ws, { skip, skipDirectory, markers, tooLarge, index }, visi
         if (skipDirectory(name)) continue
         let next
         try {
-          next = openSync(fdPath(fd, name), directory)
+          next = child(fd,name)
           list(next, [...parts, name])
         } catch (e) {
           if (!['EACCES', 'EPERM', 'ENOENT', 'ENOTDIR', 'ELOOP'].includes(e.code)) throw e
@@ -371,7 +341,7 @@ export function bytesOf(ws, path, expected, file, maxFile, conflict) {
     const bytes = readFileSync(fd)
     if (
       fileVersion(fstatSync(fd, { bigint: true })) !== fileVersion(current) ||
-      realpathSync('/proc/self/fd/' + fd) !== join(ws.path, path)
+      !samePath(checkedPath(fd),join(ws.path, path))
     )
       throw conflict()
     return bytes
@@ -387,7 +357,7 @@ export function removeCopy(ws, path) {
       name = parts.pop()
     parent = descend(ws.fd, parts)
     pinnedDirectory(ws, parent, parts)
-    unlinkSync(fdPath(parent, name))
+    unlink(parent,name)
   } catch (e) {
     if (e.code !== 'ENOENT') throw e
   } finally {
@@ -407,5 +377,32 @@ export function guardEnvironment(ws, parts, markers) {
   }
 }
 
-// The server duplicates this pinned descriptor directly via procfs.
-export const transferPackage = (fd, _stat, consume) => consume(fd)
+// Linux can duplicate an existing descriptor. Desktop transports pin the same
+// handle while streaming a bounded private copy. No caller-supplied path crosses
+// the bridge, and a changed source invalidates the transaction before inspection.
+export async function transferPackage(fd, current, consume) {
+  if (!windows && !darwin) return consume(fd)
+  const root=process.env.SPS_TRANSFER
+  if (!root || !isAbsolute(root) || realpathSync(root)!==root || current.size>512n*1024n*1024n)
+    throw new ArtifactError('unsafe_file')
+  const dest=join(root,'package-'+fd)
+  let tmp=openSync(dest,'wx',0o600)
+  try {
+    const buf=Buffer.allocUnsafe(256*1024)
+    const size=Number(current.size)
+    for(let i=0;i<size;) {
+      const n=readSync(fd,buf,0,Math.min(size-i,buf.length),i)
+      if(!n) throw new ArtifactError('file_changed')
+      for(let written=0;written<n;) written+=writeSync(tmp,buf,written,n-written)
+      i+=n
+    }
+    fsyncSync(tmp)
+    closeFile(tmp)
+    tmp=undefined
+    if(fileVersion(stat(fd))!==fileVersion(current)) throw new ArtifactError('file_changed')
+    return await consume(fd)
+  } finally {
+    if(tmp!==undefined)closeFile(tmp)
+    unlinkSync(dest)
+  }
+}
