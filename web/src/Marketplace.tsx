@@ -17,6 +17,8 @@ import { capabilities } from './Permissions'
 import type { Project } from './library'
 import './marketplace.css'
 
+import type { Replacement } from './plugins'
+
 type Props = {
   plugins: Plugin[]
   busy: string
@@ -30,7 +32,7 @@ type Props = {
     digest?: string,
     disabled?: boolean,
   ) => Promise<boolean>
-  onImport: (file: File, scope?: string, digest?: string, disabled?: boolean) => Promise<boolean>
+  onImport: (file: File, scope?: string, digest?: string, disabled?: boolean,replace?: Replacement) => Promise<boolean>
   onOpen: (plugin: Plugin) => void
   onBack: () => void
   initialId?: string
@@ -195,6 +197,8 @@ export default function Marketplace({
   const [check, showCheck] = useState<{
     info: Preview
     file?: File
+    replace?: Replacement
+    prior?: string
     action: 'install' | 'update'
   }>()
   const [scope, scopeTo] = useState('all')
@@ -250,7 +254,16 @@ export default function Marketplace({
     try {
       const info = await preview(source)
       scopeTo('all')
-      showCheck({ info, action, file: typeof source === 'string' ? undefined : source })
+      const current = typeof source === 'string' ? undefined : plugins.find(p=>p.installed && p.id===info.id)
+      if(current){
+        const prior=current.installedVersion
+        const before=prior?.split('.').map(Number)
+        const after=info.version.split('.').map(Number)
+        const changed=before?.findIndex((n,i)=>n!==after[i])??-1
+        if (!current.generation || !before || changed<0 || after[changed]<=before[changed])
+          throw Error('已安装 '+(prior||'此插件')+'，请提供同一插件的更高版本。')
+        showCheck({info,action:'update',file:source as File,prior,replace:{plugin:info.id,generation:current.generation}})
+      }else showCheck({ info, action, file: typeof source === 'string' ? undefined : source })
     } catch (error) {
       report(error instanceof Error ? error.message : '插件检查失败。')
     } finally {
@@ -262,7 +275,7 @@ export default function Marketplace({
     const target = undefined
     showCheck(undefined)
     if (check.file) {
-      if (await onImport(check.file, target, check.info.digest, scope === 'only')) {
+      if (await onImport(check.file, target, check.info.digest, scope === 'only',check.replace)) {
         showInstalled(true)
         search('')
       }
@@ -285,6 +298,7 @@ export default function Marketplace({
         ))
       )
         report(actions[action] + '未完成，请重试。')
+      else if(action==='uninstall' && !plugin.available) select(undefined)
     } catch {
       report('无法连接 SPS 本机服务，请稍后重试。')
     } finally {
@@ -375,7 +389,7 @@ export default function Marketplace({
           >
             <div className="package-check">
               <strong>
-                {check.info.name} · {check.info.version}
+                {check.info.name} · {check.prior && check.prior+' → '}{check.info.version}
               </strong>
               <p>
                 {check.file ? '本地离线包 · ' + check.file.name : '本机软件源'}
@@ -403,7 +417,7 @@ export default function Marketplace({
               )}
               <details>
                 <summary>来源与完整性</summary>
-                <p>请核实插件来源。SHA-256 只用于核对内容。</p>
+                <p>本机平台 {check.info.platform}。请核实插件来源。SHA-256 只用于核对内容。</p>
                 <code>{check.info.digest}</code>
               </details>
               <div className="mp-confirm">

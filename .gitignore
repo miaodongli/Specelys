@@ -1,6 +1,7 @@
 node_modules/
 backend/target/
 bin/sps-server
+/bin/worker-test*
 web-dist/
 *.tgz
 .sps-test/

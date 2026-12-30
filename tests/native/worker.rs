@@ -80,5 +80,14 @@ fn main() {
     if input.contains("slow-test-job") {
         std::thread::sleep(Duration::from_secs(45));
     }
-    fs::write("response.json", br#"{"sum":42}"#).unwrap();
+    let sum = if input.contains("sps-isolation-probe") {
+        42
+    } else {
+        fs::read_to_string("input-0")
+            .unwrap()
+            .split_whitespace()
+            .map(|v| v.parse::<u32>().unwrap())
+            .sum::<u32>()
+    };
+    fs::write("response.json", format!("{{\"sum\":{sum}}}")).unwrap();
 }

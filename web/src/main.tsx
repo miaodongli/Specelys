@@ -1438,6 +1438,14 @@ function App() {
                   ? benchProject
                   : undefined
               }
+              onImport={async (file, scope, digest, disabled, replace) => {
+                if (!replace) return store.onImport(file,scope,digest,disabled)
+                try {
+                  const release = await desk.reserve(replace.plugin)
+                  try { return await store.onImport(file,scope,digest,disabled,replace) }
+                  finally { release() }
+                } catch(e) { report(fail(e,false)); return false }
+              }}
               onAction={async (id, action, scope, digest, disabled) => {
                 try {
                   if (action === 'all') return await store.onAction(id, action)

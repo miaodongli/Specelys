@@ -26,7 +26,9 @@ export type Plugin = {
 export function forProject(p: Plugin, id?: string) {
   return p.enabled && (!p.projects || (!!id && p.projects.includes(id)))
 }
+export type Replacement = { plugin: string; generation: string }
 export type Preview = {
+  platform: string
   name: string
   id: string
   version: string
@@ -64,8 +66,13 @@ export async function registry(
   project?: string,
   digest?: string,
   disabled = false,
+  replace?: Replacement,
 ): Promise<Plugin[]> {
   const params = new URLSearchParams()
+  if (replace) {
+    params.set('plugin',replace.plugin)
+    params.set('generation',replace.generation)
+  }
   if (project) params.set('project', project)
   if (disabled) params.set('disabled', 'true')
   if (digest) params.set('digest', digest)
@@ -133,6 +140,7 @@ export function usePlugins() {
     project?: string,
     digest?: string,
     disabled = false,
+    replace?: Replacement,
   ) {
     if (pending.current) return false
     pending.current = true
@@ -156,6 +164,7 @@ export function usePlugins() {
           project,
           digest,
           disabled,
+          replace,
         ),
       )
       channel.current?.postMessage('refresh')
@@ -188,8 +197,8 @@ export function usePlugins() {
       digest?: string,
       disabled?: boolean,
     ) => change(id, action, project, digest, disabled),
-    onImport: (f: File, project?: string, digest?: string, disabled?: boolean) =>
-      change(f.name, f, project, digest, disabled),
+    onImport: (f: File, project?: string, digest?: string, disabled?: boolean,replace?: Replacement) =>
+      change(replace?.plugin ?? f.name, f, project, digest, disabled,replace),
     async changed() {
       await refresh()
       channel.current?.postMessage('refresh')

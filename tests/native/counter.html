@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Counter Lab</title>
+<button id="add">加一</button>
+<button id="calculate">求和</button>
+<button id="slow">慢任务</button>
+<output>0</output>
+<script>/* SDK */</script>
+<script>
+  let count=0, version=0
+  const output=document.querySelector('output')
+  SPS.attach({
+    snapshot:()=>({ name:'计数', dirty:false, current:String(count),version }),
+    async execute(op,params,{actor,run}){
+      if(op==='add') count++
+      else {
+        output.textContent='计算中'
+        const result=await run({mode:op==='cancel_test'?'slow-test-job':'fast'},[
+          new File(['17 25'],'sum.txt')
+        ])
+        count=result.sum
+      }
+      version++
+      output.textContent=String(count)
+      if(actor==='human') SPS.changed('已更新计数',true)
+      return {ok:true,code:'ok',summary:'计数已更新',version}
+    }
+  })
+  document.querySelector('#add').onclick=()=>SPS.action('add',{})
+  document.querySelector('#calculate').onclick=()=>SPS.action('calculate',{})
+  document.querySelector('#slow').onclick=()=>SPS.action('cancel_test',{}).catch(()=>output.textContent='已停止')
+</script>

@@ -1,4 +1,4 @@
-// Windows Chrome + Ubuntu installation. Only the model API is loopback.
+// Windows Chrome + Ubuntu or native installation. Only the model API is loopback.
 import { run, local, tool, discover } from './browser-driver.mjs'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
@@ -16,17 +16,18 @@ await run(async ({ page, btn, info, project, connect, submit, shot, models, rest
   await btn('选择模型').click()
   await page.getByRole('slider', { name: '推理强度' }).press('End')
   await page.keyboard.press('Escape')
+  const direct = process.env.SPS_NATIVE==='1' && process.platform!=='linux'
+  const read = direct && process.platform==='win32' ? 'type' : 'cat'
   await submit('检查当前插件，把 source.txt 的内容复制到 note.txt 并核对。', [
     discover(),
-    tool('exec_command', { cmd: 'cat source.txt > note.txt && cat note.txt' }),
+    tool(direct?'workspace_command':'exec_command', { cmd: read+' source.txt > note.txt && '+read+' note.txt' }),
     { text: '已完成本机读写检查。' },
   ])
   assert.deepEqual(JSON.parse(models[1].receipt).data, [])
   assert.equal(models[0].effort, 'max')
   assert.ok(models[2].receipt.includes('SPS FILE'))
   const expected = [
-    'apply_patch',
-    'exec_command',
+    ...(direct?[]:['apply_patch','exec_command']),
     'plugin_call',
     'plugin_discover',
     'plugin_inspect',
@@ -35,10 +36,10 @@ await run(async ({ page, btn, info, project, connect, submit, shot, models, rest
     'plugin_search',
     'research',
     'resource_access',
-    'view_image',
+    ...(direct?[]:['view_image']),
     'window_task',
-    'write_stdin',
-  ]
+    ...(direct?['workspace_command']:['write_stdin']),
+  ].sort()
   for (const model of models) assert.deepEqual([...model.tools].sort(), expected)
   assert.deepEqual(JSON.parse(models[0].input.at(-1)[0].text).workbench, { plugins: [] })
   const dir = local(info.project)
@@ -67,7 +68,7 @@ await run(async ({ page, btn, info, project, connect, submit, shot, models, rest
   )
   assert.match(replay, /source\.txt/)
   assert.match(replay, /已完成本机读写检查/)
-  assert.doesNotMatch(replay, /SPS FILE|function_call_output|cat source\.txt/)
+  assert.doesNotMatch(replay, /SPS FILE|function_call_output|(?:cat|type) source\.txt/)
   await restart(hash)
   await page.getByText('独立模型切换通过。', { exact: true }).waitFor()
   await btn('选择模型').click()

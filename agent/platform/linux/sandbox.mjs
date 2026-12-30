@@ -18,7 +18,7 @@ export function spawnIsolated({
   const env = {
     HOME: '/home/sps',
     ...variables,
-    PATH: '/opt/runtime/' + dirname(roles.search) + ':/usr/bin:/bin',
+    PATH: '/opt/helpers:/opt/runtime/' + dirname(roles.search) + ':/usr/bin:/bin',
     LANG: 'C.UTF-8',
     SHELL: '/bin/bash',
     USER: 'sps',
@@ -39,6 +39,12 @@ export function spawnIsolated({
     '--ro-bind',
     root,
     '/opt/runtime',
+    // On Linux without the pinned-fd optimization the nested launcher
+    // resolves argv[0] through PATH. All helper aliases name the same
+    // digest-verified App Server and cannot be replaced from /work.
+    ...['codex-linux-sandbox','apply_patch','applypatch'].flatMap(name=>[
+      '--symlink','/opt/runtime/'+roles.entrypoint,'/opt/helpers/'+name,
+    ]),
     '--ro-bind',
     catalog,
     '/opt/models.json',

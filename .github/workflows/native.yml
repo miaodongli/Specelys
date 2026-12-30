@@ -17,7 +17,7 @@ jobs:
         include:
           - {os: ubuntu-22.04, target: linux-x64}
           - {os: windows-2025, target: win32-x64}
-          - {os: macos-15, target: darwin-arm64}
+          - {os: macos-26, target: darwin-arm64}
     name: Build and isolate ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
@@ -49,15 +49,14 @@ jobs:
       - name: Compile native components
         run: npm run build:backend
       - name: Independent test worker
-        run: rustc --edition=2024 tests/native/worker.rs -o bin/worker-test
+        run: |
+          rustc --edition=2024 tests/native/worker.rs -o bin/worker-test
+          python tests/native/packages.py test-plugins
       - name: Portable test components
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: probe-${{ matrix.target }}
-          path: |
-            bin/worker-test*
-            bin/sps-server*
-            bin/sps-native.node
+          path: test-plugins/
           if-no-files-found: error
           retention-days: 1
       - name: Verify real CLI and native service
@@ -66,6 +65,13 @@ jobs:
           npm run build:web
           node tests/native/smoke.mjs bin/sps.mjs
           node tests/native/thread.mjs .
+      - name: Node regression (real Linux Core)
+        if: runner.os == 'Linux'
+        env:
+          SPS_CLI: ${{ github.workspace }}/bin/sps.mjs
+        run: |
+          npm run check:boundaries
+          npm test
       - name: Rust tests including native worker
         env:
           SPS_WEB_ROOT: ${{ github.workspace }}/web-dist
@@ -94,3 +100,90 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
+
+  assemble:
+    needs: native
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          pattern: runtime-*
+          path: dist/
+          merge-multiple: true
+      - name: Bind measured runtimes to the main tarball
+        run: |
+          npm ci --no-fund --no-audit
+          npm run build:web
+          npm run pack:main
+          for archive in dist/*.tgz; do
+            npm publish --dry-run --access public --ignore-scripts --tag next "$archive"
+          done
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: main
+          path: |
+            dist/specelys-0.*.tgz
+            dist/*.json
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: acceptance
+          path: |
+            tests/platform/npm-loopback.mjs
+            tests/native/acceptance.mjs
+            tests/browser-acceptance.mjs
+            tests/browser-driver.mjs
+            tests/browser-fixture.mjs
+            tests/worker-observer.mjs
+            tests/meter-switch-browser.mjs
+            tests/space-browser.mjs
+          retention-days: 1
+  install:
+    needs: assemble
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-22.04, target: linux-x64}
+          - {os: windows-2025, target: win32-x64}
+          - {os: macos-26, target: darwin-arm64}
+    runs-on: ${{ matrix.os }}
+    name: Clean npm install ${{ matrix.target }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: main
+          path: dist/
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: runtime-${{ matrix.target }}
+          path: dist/
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: probe-${{ matrix.target }}
+          path: probes/
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: acceptance
+          path: tests/
+      - name: Test installed CLI, clean data and browser
+        env:
+          SPS_TEST_BROWSER: '1'
+          SPS_TEST_PLUGINS: ${{ github.workspace }}/probes
+        run: |
+          npm install --ignore-scripts --no-fund --no-audit --no-save playwright@1.66.1
+          node tests/platform/npm-loopback.mjs dist

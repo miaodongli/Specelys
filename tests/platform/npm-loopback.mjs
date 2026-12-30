@@ -1,141 +1,215 @@
-// Exercise the actual npm command names without publishing or reading user
-// credentials. Serve just the local npm pack output on an ephemeral port.
+// Standalone release acceptance. Run with a directory of npm tarballs and
+// measured records, or --public next|latest|<version> <expected-version>.
+// Only a single-file private developer pack uses the historical smoke suite.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { once } from 'node:events'
-import {
-  createReadStream,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  statSync,
-  mkdirSync,
-  symlinkSync,
-} from 'node:fs'
 import { createServer } from 'node:http'
-import { execFileSync, spawn } from 'node:child_process'
-import { dirname, join } from 'node:path'
+import { once } from 'node:events'
+import { spawn } from 'node:child_process'
+import {
+  createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync,
+  writeFileSync, readdirSync, realpathSync, rmSync, statSync, renameSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
+import { join, dirname, resolve, delimiter } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
-import manifest from '../../package.json' with { type: 'json' }
 
-assert.equal(manifest.name, 'specelys')
-assert.ok(manifest.private)
-const archive = realpathSync(process.argv[2])
-const hash = createHash('sha512')
-for await (const bytes of createReadStream(archive)) hash.update(bytes)
-const integrity = 'sha512-' + hash.digest('base64')
-const root = realpathSync(tmpdir())
-const dir = mkdtempSync(join(root, 'sps-npm-'))
-const bin = join(dir, 'tools')
-const prefix = join(dir, 'prefix')
-const cli = join(prefix, 'bin', 'sps')
-const routes = []
-const pkg = '/specelys/-/specelys-' + manifest.version + '.tgz'
-const registry = createServer((req, res) => {
-  const route = new URL(req.url, origin).pathname
-  routes.push([req.method, route])
-  if (req.method === 'GET' && route === '/specelys') {
-    const source = { ...manifest, dist: { tarball: origin + pkg, integrity } }
-    res.writeHead(200, { 'content-type': 'application/json' })
-    res.end(
-      JSON.stringify({
-        name: 'specelys',
-        'dist-tags': { latest: manifest.version },
-        versions: { [manifest.version]: source },
-      }),
-    )
-  } else if (req.method === 'GET' && route === pkg) {
-    res.writeHead(200, {
-      'content-type': 'application/octet-stream',
-      'content-length': statSync(archive).size,
-    })
-    createReadStream(archive).pipe(res)
-  } else res.writeHead(404).end()
-})
-registry.listen(0, '127.0.0.1')
-await once(registry, 'listening')
-const origin = 'http://127.0.0.1:' + registry.address().port
-const env = {
-  HOME: dir,
-  PATH: bin + ':/usr/bin:/bin',
-  LANG: 'C.UTF-8',
-  npm_config_registry: origin + '/',
-  npm_config_cache: join(dir, 'cache'),
-  npm_config_prefix: prefix,
-  npm_config_userconfig: '/dev/null',
-  npm_config_yes: 'true',
-  npm_config_audit: 'false',
-  npm_config_fund: 'false',
-  npm_config_update_notifier: 'false',
-  SPS_PORT: '0',
+const [source='dist',tag,expected]=process.argv.slice(2)
+const online=source==='--public'
+if(!online && statSync(source).isFile()) {
+  await import('./npm-single.mjs')
+} else {
+  await run()
 }
-const options = { cwd: dir, env, encoding: 'utf8', timeout: 60000 }
-async function program(name, args, web = false) {
-  const child = spawn(name, args, {
-    ...options,
-    stdio: ['ignore', 'pipe', 'inherit'],
-    detached: true,
+
+async function run(){
+  const target=process.platform+'-'+process.arch
+  const win=process.platform==='win32'
+  const runtime='specelys-'+target
+  const folder=resolve(source)
+  const records=new Map()
+  const routes=[]
+  const dir=mkdtempSync(join(realpathSync(tmpdir()),'sps-install-'))
+  const registry=createServer((req,res)=>{
+    const path=req.url.slice(1)
+    routes.push(path)
+    const record=records.get(path)
+    if(req.method==='GET' && record) {
+      const pkg=record.manifest
+      const version=pkg.version
+      res.writeHead(200,{'content-type':'application/json'})
+      return res.end(JSON.stringify({name:pkg.name,'dist-tags':{next:version,latest:version},
+        versions:{[version]:{...pkg,dist:{integrity:record.integrity,tarball:origin+record.filename}}}}))
+    }
+    const file=[...records.values()].find(r=>r.filename===path)
+    if(req.method==='GET' && file){
+      res.writeHead(200,{'content-type':'application/octet-stream','content-length':file.size})
+      return createReadStream(join(folder,file.filename)).pipe(res)
+    }
+    res.writeHead(404).end()
   })
-  const done = once(child, 'exit')
-  let stopped = false
+  let origin='https://registry.npmjs.org/'
+  if(!online) {
+    for(const name of ['specelys',runtime]){
+      const record=JSON.parse(readFileSync(join(folder,name+'.json')))
+      assert.equal(record.manifest.name,name)
+      assert.equal(record.filename,name+'-'+record.manifest.version+'.tgz')
+      const hash=createHash('sha512')
+      for await (const data of createReadStream(join(folder,record.filename)))hash.update(data)
+      assert.equal('sha512-'+hash.digest('base64'),record.integrity)
+      records.set(name,record)
+    }
+    const main=records.get('specelys')
+    assert.equal(main.commit,records.get(runtime).commit)
+    // npm resolves packuments of incompatible optional dependencies. Expose
+    // their actual manifests but no other-platform binary on an install runner.
+    for(const name of Object.keys(main.manifest.optionalDependencies)){
+      if(records.has(name))continue
+      const other=JSON.parse(readFileSync(join(folder,name+'.json')))
+      assert.equal(other.commit,main.commit)
+      assert.equal(other.manifest.name,name)
+      assert.equal(other.manifest.version,main.manifest.version)
+      records.set(name,other)
+    }
+    assert.equal(records.size,4)
+    registry.listen(0,'127.0.0.1')
+    await once(registry,'listening')
+    origin='http://127.0.0.1:'+registry.address().port+'/'
+  }
+  const version=online?expected:records.get('specelys').manifest.version
+  assert.match(version,/^\d+\.\d+\.\d+(?:-rc\.\d+)?$/)
+  if(online)assert(['next','latest',version].includes(tag))
+  const requested=!online||tag==='latest'?'specelys':'specelys@'+tag
+  const prefix=join(dir,'prefix')
+  const node=dirname(process.execPath)
+  const bin=win?prefix:join(prefix,'bin')
+  const moduleRoot=join(prefix,win?'':'lib','node_modules','specelys')
+  const entry=join(moduleRoot,'bin/sps.mjs')
+  const env={
+    HOME:dir,USERPROFILE:dir,
+    PATH:[bin,node,...(win?[join(process.env.SystemRoot,'System32'),process.env.SystemRoot]:['/usr/bin','/bin'])].join(delimiter),
+    npm_config_registry:origin,npm_config_cache:join(dir,'npm-cache'),npm_config_prefix:prefix,
+    npm_config_userconfig:join(dir,'.npmrc'),npm_config_globalconfig:join(dir,'global-npmrc'),
+    npm_config_audit:'false',npm_config_fund:'false',npm_config_update_notifier:'false',
+    npm_config_yes:'true',SPS_PORT:'0',SPS_NO_OPEN:'1',LANG:'en_US.UTF-8',
+  }
+  for(const name of ['TMPDIR','SystemRoot','WINDIR','LOCALAPPDATA','APPDATA','SystemDrive','ComSpec','TEMP','TMP','PATHEXT']){
+    if(process.env[name])env[name]=process.env[name]
+  }
+  const npm=[process.env.npm_execpath,join(node,'node_modules/npm/bin/npm-cli.js'),
+    join(node,'../lib/node_modules/npm/bin/npm-cli.js'),join(node,'npm')].find(p=>p&&existsSync(p))
+  assert(npm,'Need npm from the Node install')
+  const spawnTest=(exe,args,options={})=>spawn(exe,args,{
+    cwd:dir,env,windowsHide:true,stdio:['ignore','pipe','pipe'],timeout:180000,...options})
+  const sps=(...argv)=>win?spawnTest(process.env.ComSpec,['/d','/c','sps.cmd',...argv]):spawnTest(join(bin,'sps'),argv)
+  async function collect(child,ok=true) {
+    const done=once(child,'close')
+    let output=''
+    for(const stream of [child.stdout,child.stderr])stream.on('data',v=>{output+=v})
+    const [status]=await done
+    if((status===0)!==ok)throw Error('Unexpected exit '+status+' '+output.slice(-1200))
+    return output.trim()
+  }
+  const npmRun=(...args)=>collect(spawnTest(process.execPath,[npm,...args]))
+  async function launch(){
+    const child=sps('web','--no-open','--port','0')
+    const done=once(child,'close')
+    const timeout=setTimeout(()=>child.kill(),45000)
+    let launched=false
+    child.stderr.pipe(process.stderr,{end:false})
+    try{
+      for await (const line of createInterface({input:child.stdout})){
+        const url=line.match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0]
+        if(!url)continue
+        const port=new URL(url).port
+        const html=await fetch(url)
+        assert.equal(html.status,200)
+        assert.match(await html.text(),/<title>Specelys/)
+        assert((await collect(sps('status','--port',port))).includes('SPS '+version+' '))
+        const response=await fetch(url+'api/library',{method:'POST',headers:{origin:url.slice(0,-1),'X-SPS':'workbench','content-type':'application/json'},body:'{"action":"index"}'})
+        assert.equal(response.status,200)
+        assert(Array.isArray((await response.json()).projects))
+        await collect(sps('stop','--port',port))
+        launched=true
+      }
+      assert.equal((await done)[0],0)
+      assert(launched)
+    }finally{
+      clearTimeout(timeout)
+      if(child.exitCode===null)child.kill()
+    }
+  }
+  let passed=false
   try {
-    const output = createInterface({ input: child.stdout })
-    for await (const line of output) {
-      const url = web && line.match(/http:\/\/127\.0\.0\.1:(\d+)\//)
-      if (!url) continue
-      const request = await fetch(url[0], { signal: AbortSignal.timeout(5000) })
-      assert.equal(request.status, 200)
-      assert.match(await request.text(), /<title>Specelys/)
-      const flags = ['--port', url[1]]
-      const status = execFileSync(cli, ['status', ...flags], options)
-      assert.ok(status.includes('SPS ' + manifest.version + ' '))
-      assert.match(status, /0 个任务/)
-      console.log(name.split('/').at(-1), args[0], status.trim())
-      execFileSync(cli, ['stop', ...flags], options)
-      stopped = true
+    console.log('Testing',requested,target,process.version,'expected',version,online?'public':'loopback')
+    await npmRun('install','-g',requested)
+    const pkg=JSON.parse(readFileSync(join(moduleRoot,'package.json')))
+    assert.equal(pkg.version,version)
+    assert.equal(pkg.private,undefined)
+    assert.deepEqual(Object.values(pkg.optionalDependencies),[version,version,version])
+    const deps=join(moduleRoot,'node_modules')
+    assert.deepEqual(readdirSync(deps).filter(n=>n.startsWith('specelys-')),[runtime])
+    const platform=join(deps,runtime)
+    const runtimeMeta=JSON.parse(readFileSync(join(platform,'package.json')))
+    assert.equal(runtimeMeta.version,version)
+    if(!online)assert.deepEqual(routes.filter(s=>s.endsWith('.tgz')).sort(),
+      [records.get('specelys').filename,records.get(runtime).filename].sort())
+    for(const rel of ['sdk','tests','docs','node_modules/.bin','backend','.sps-test','.npmrc','.env'])
+      assert(!existsSync(join(moduleRoot,rel)),rel)
+    assert.equal(await collect(sps('--version')),version)
+    console.log(await collect(sps('doctor')))
+    const used=readdirSync(prefix,{recursive:true,withFileTypes:true}).filter(e=>e.isFile())
+      .reduce((a,e)=>a+statSync(join(e.parentPath,e.name)).size,0)
+    console.log('installedBytes',used,'downloads',routes.filter(s=>s.endsWith('.tgz')))
+    await launch()
+    const marker=join(dir,'.specelys','preserve.dat')
+    writeFileSync(marker,'local-only')
+    const verifyData=()=>{
+      assert.equal(readFileSync(marker,'utf8'),'local-only')
+      assert(statSync(join(dir,'.specelys','library.sqlite')).size>0)
     }
-    assert.equal((await done)[0], 0)
-    if (web) assert.equal(stopped, true)
-  } finally {
-    if (child.exitCode === null && !child.signalCode) {
-      try {
-        process.kill(-child.pid, 'SIGTERM')
-      } catch {}
-      await Promise.race([done, delay(3000)])
+    await npmRun('install','-g',requested)
+    verifyData()
+    await launch()
+    const saved=join(deps,'.hidden-runtime')
+    renameSync(platform,saved)
+    assert.match(await collect(sps('doctor'),false),/缺少 SPS|运行时/)
+    renameSync(saved,platform)
+    const metaPath=join(platform,'package.json')
+    const original=readFileSync(metaPath)
+    writeFileSync(metaPath,JSON.stringify({...runtimeMeta,version:'0.0.0'}))
+    assert.match(await collect(sps('doctor'),false),/运行时版本/)
+    writeFileSync(metaPath,original)
+    await collect(sps('doctor'))
+    if(process.env.SPS_TEST_BROWSER==='1'){
+      const tests=dirname(dirname(fileURLToPath(import.meta.url)))
+      const testEnv={...env, SPS_NATIVE:'1',SPS_CLI:entry,SPS_TEST_TEMP:join(dir,'homes')}
+      for(const key of ['SPS_CHROMIUM','SPS_PLAYWRIGHT','SPS_TEST_PLUGINS','SPS_SCREENSHOTS','PLAYWRIGHT_BROWSERS_PATH']){
+        if(process.env[key])testEnv[key]=process.env[key]
+      }
+      for(const name of ['browser-acceptance','meter-switch-browser','space-browser','native/acceptance']){
+        console.log(await collect(spawnTest(process.execPath,[join(tests,name+'.mjs')],{env:testEnv,timeout:300000})))
+      }
     }
+    await npmRun('uninstall','-g','specelys')
+    verifyData()
+    assert(!existsSync(entry))
+    await npmRun('install','-g',requested)
+    verifyData()
+    assert.equal(await collect(sps('--version')),version)
+    await launch()
+    await npmRun('uninstall','-g','specelys')
+    verifyData()
+    passed=true
+    console.log('PASS',target,version,'install, restart, update, corrupt package, reinstall, uninstall')
+  }finally{
+    registry.closeAllConnections()
+    registry.close()
+    assert.equal(realpathSync(dir),dir)
+    assert.equal(dirname(dir),realpathSync(tmpdir()))
+    if(passed)rmSync(dir,{recursive:true,force:true,maxRetries:3})
+    else console.error('Private test folder:',dir)
   }
-}
-try {
-  mkdirSync(bin)
-  symlinkSync(realpathSync(process.execPath), join(bin, 'node'))
-  for (const name of ['npm', 'npx']) {
-    const path = execFileSync('/bin/sh', ['-c', 'command -v ' + name], { encoding: 'utf8' }).trim()
-    symlinkSync(realpathSync(path), join(bin, name))
-  }
-  execFileSync(
-    '/bin/sh',
-    ['-ec', 'for p in sps cargo rustc codex; do if command -v "$p"; then exit 1; fi; done'],
-    options,
-  )
-  await program('npm', ['install', '-g', 'specelys'])
-  assert.equal(execFileSync(cli, ['--version'], options).trim(), manifest.version)
-  await program(cli, ['web', '--no-open'], true)
-  // Force a separate request for the archive. The installed global bin is
-  // outside PATH, and npx gets a fresh prefix and an empty download cache.
-  env.npm_config_prefix = join(dir, 'npx-prefix')
-  env.npm_config_cache = join(dir, 'npx-cache')
-  await program('npx', ['specelys', 'web', '--no-open'], true)
-  assert.equal(routes.filter(([, path]) => path === pkg).length, 2)
-  assert.ok(
-    routes.every(([verb, path]) => verb === 'GET' && (path === pkg || path === '/specelys')),
-  )
-  console.log('PASS', manifest.version, JSON.stringify(routes))
-} finally {
-  registry.closeAllConnections()
-  registry.close()
-  assert.equal(realpathSync(dir), dir)
-  assert.equal(dirname(dir), root)
-  rmSync(dir, { recursive: true, force: true })
 }

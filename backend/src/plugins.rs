@@ -297,6 +297,8 @@ pub(crate) fn valid_project(id: &str) -> bool {
 }
 #[derive(Deserialize, Default)]
 pub struct Scope {
+    generation: Option<String>,
+    plugin: Option<String>,
     project: Option<String>,
     digest: Option<String>,
     #[serde(default)]
@@ -474,7 +476,16 @@ pub async fn import(Query(scope): Query<Scope>, bytes: Bytes) -> Result<Json<Val
         {
             return Err(STALE);
         }
-        stage(&bytes, None)?.commit(None, scope.project, scope.disabled, || true)
+        let candidate = stage(&bytes, None)?;
+        if scope.generation.is_some()
+            && (scope.digest.is_none()
+                || scope.project.is_some()
+                || scope.disabled
+                || scope.plugin.as_deref() != Some(candidate.manifest.id.as_str()))
+        {
+            return Err(STALE);
+        }
+        candidate.commit(scope.generation, scope.project, scope.disabled, || true)
     })
     .await
     .map_err(|_| IO)??;
