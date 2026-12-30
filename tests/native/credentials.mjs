@@ -6,7 +6,7 @@ import { randomUUID, randomBytes } from 'node:crypto'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 const root = resolve(process.argv[2])
 const mode = process.argv[3]
 const home = mode
@@ -15,6 +15,12 @@ const home = mode
 assert(home && home.includes('sps-vault-'))
 if (process.platform === 'darwin') assert.equal(process.env.GITHUB_ACTIONS, 'true')
 if (!mode) {
+  if (process.platform === 'darwin')
+    execFileSync('/bin/bash', [fileURLToPath(new URL('ci-keychain.sh', import.meta.url))], {
+      env: { ...process.env, HOME: home },
+      stdio: 'inherit',
+      timeout: 20000,
+    })
   for (const step of ['save', 'reopen']) {
     console.log('Synthetic credentials:', step)
     execFileSync(process.execPath, [process.argv[1], root, step], {

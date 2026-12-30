@@ -11,8 +11,8 @@ pub(crate) fn job_base() -> io::Result<PathBuf> {
     files::state_dir("tmp", true)
 }
 pub(crate) struct Scratch {
-    dir: tempfile::TempDir,
-    lease: File,
+    lease: Option<File>,
+    dir: Option<tempfile::TempDir>,
 }
 impl Scratch {
     pub(crate) fn new(base: &Path, prefix: &str) -> io::Result<Self> {
@@ -24,15 +24,48 @@ impl Scratch {
         let mut lease = files::create_private(&dir.path().join(RECEIPT), false)?;
         lease.try_lock()?;
         lease.write_all(dir.path().file_name().unwrap().as_encoded_bytes())?;
-        Ok(Self { dir, lease })
+        Ok(Self {
+            dir: Some(dir),
+            lease: Some(lease),
+        })
     }
     pub(crate) fn path(&self) -> &Path {
-        self.dir.path()
+        self.dir.as_ref().expect("live scratch").path()
     }
-    pub(crate) fn close(self) -> io::Result<()> {
-        drop(self.lease);
-        self.dir.close()
+    fn clean(&mut self) -> io::Result<()> {
+        let Some(dir) = self.dir.take() else {
+            return Ok(());
+        };
+        let path = dir.keep();
+        let lease = self.lease.take().expect("live scratch");
+        release(&path, lease)
     }
+    pub(crate) fn close(mut self) -> io::Result<()> {
+        self.clean()
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = self.clean();
+    }
+}
+// A terminating process may still hold a handle on Windows. Leave both
+// the receipt and the locked parent intact until all children are gone.
+fn release(root: &Path, lease: File) -> io::Result<()> {
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        if entry.file_name() == RECEIPT {
+            continue;
+        }
+        if entry.file_type()?.is_dir() {
+            fs::remove_dir_all(entry.path())?;
+        } else {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    drop(lease);
+    fs::remove_file(root.join(RECEIPT))?;
+    fs::remove_dir(root)
 }
 pub(crate) fn recover(base: &Path, prefix: &str) {
     if files::require_private(base).is_err() {
@@ -59,7 +92,7 @@ pub(crate) fn recover(base: &Path, prefix: &str) {
             continue;
         };
         if lease.try_lock().is_ok() {
-            let _ = fs::remove_dir_all(e.path());
+            let _ = release(&e.path(), lease);
         }
     }
 }

@@ -421,6 +421,8 @@ async function run() {
         'ProgramW6432',
         'LD_LIBRARY_PATH',
         'SPS_CHROMIUM',
+        'GITHUB_ACTIONS',
+        'SPS_CI_HOST',
         'SPS_PLAYWRIGHT',
         'SPS_TEST_PLUGINS',
         'SPS_SCREENSHOTS',

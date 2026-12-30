@@ -48,7 +48,9 @@ async fn serve() -> io::Result<()> {
         result => result?,
     };
     plugins::recover();
-    scratch::recover(&scratch::job_base()?, scratch::JOB);
+    let temporary = scratch::job_base()?;
+    scratch::recover(&temporary, scratch::JOB);
+    platform::recover_sessions(&temporary);
     let address = listener.local_addr()?;
     let control = lifecycle::Control::bind(address.port())?;
     let life = lifecycle::Lifecycle::default();

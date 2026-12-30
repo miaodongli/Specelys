@@ -23,7 +23,7 @@ mod win;
 #[cfg_attr(target_os = "macos", path = "darwin/worker.rs")]
 #[cfg_attr(windows, path = "windows/worker.rs")]
 pub(crate) mod worker;
-pub(crate) use bridge::BridgeProcess;
+pub(crate) use bridge::{BridgeProcess, recover_sessions};
 pub(crate) use control::{ControlListener, launcher_disconnected, shutdown};
 
 #[cfg(target_os = "linux")]

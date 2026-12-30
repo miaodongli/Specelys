@@ -1,20 +1,48 @@
 //! The server leases this handle. Only this module constructs the child
 //! environment, owns its temporary projection and reaps the subprocess.
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
-use std::{env, ffi::OsStr, io, process::Stdio, time::Duration};
-fn temporary_dir(prefix: &str) -> io::Result<tempfile::TempDir> {
-    let mut builder = tempfile::Builder::new();
-    builder.prefix(prefix);
-    #[cfg(unix)]
-    builder.permissions(std::fs::Permissions::from_mode(0o700));
-    #[cfg(windows)]
-    let base = super::files::state_dir("tmp", true)?;
-    #[cfg(unix)]
-    let base = env::temp_dir().canonicalize()?;
-    builder.tempdir_in(base)
-}
+use super::{files, scratch};
+use std::{
+    env,
+    ffi::OsStr,
+    io,
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
 
+const WORK: &str = "sps-work-";
+#[cfg(not(target_os = "linux"))]
+const TRANSFER: &str = "sps-handoff-";
+
+// The receipt and OS lease are outside the subtree presented to a command.
+// A bridge may disappear without executing Drop. A later server must never
+// reclaim live sessions, foreign scratch trees, or unmarked legacy directories.
+struct SessionDir {
+    _lease: scratch::Scratch,
+    data: PathBuf,
+}
+impl SessionDir {
+    fn create(base: &Path, prefix: &str) -> io::Result<Self> {
+        let lease = scratch::Scratch::new(base, prefix)?;
+        let data = lease.path().join("session");
+        files::private_dir(&data)?;
+        Ok(Self {
+            _lease: lease,
+            data,
+        })
+    }
+    fn path(&self) -> &Path {
+        &self.data
+    }
+}
+fn temporary_dir(prefix: &str) -> io::Result<SessionDir> {
+    SessionDir::create(&scratch::job_base()?, prefix)
+}
+pub(crate) fn recover_sessions(base: &Path) {
+    scratch::recover(base, WORK);
+    #[cfg(not(target_os = "linux"))]
+    scratch::recover(base, TRANSFER);
+}
 use tokio::{
     process::{Child, ChildStdin, ChildStdout, Command},
     time::timeout,
@@ -23,8 +51,8 @@ use tokio::{
 pub(crate) struct BridgeProcess {
     child: Child,
     #[cfg(not(target_os = "linux"))]
-    transfer: Option<tempfile::TempDir>,
-    work: Option<tempfile::TempDir>,
+    transfer: Option<SessionDir>,
+    work: Option<SessionDir>,
 }
 impl BridgeProcess {
     pub(crate) fn start(temporary: bool, endpoint: Option<&OsStr>) -> io::Result<Self> {
@@ -52,7 +80,7 @@ impl BridgeProcess {
             cmd.env("TMPDIR", tmp);
         }
         #[cfg(not(target_os = "linux"))]
-        let transfer = temporary_dir("sps-handoff-")?;
+        let transfer = temporary_dir(TRANSFER)?;
         #[cfg(not(target_os = "linux"))]
         cmd.env("SPS_TRANSFER", transfer.path());
         if let Some(home) = env::var_os("HOME") {
@@ -78,7 +106,7 @@ impl BridgeProcess {
         if let Some(url) = endpoint {
             cmd.env("SPS_TEST_RESPONSES_URL", url);
         }
-        let work = temporary.then(|| temporary_dir("sps-work-")).transpose()?;
+        let work = temporary.then(|| temporary_dir(WORK)).transpose()?;
         if let Some(dir) = &work {
             cmd.env("SPS_SESSION_WORK", dir.path());
         }
@@ -217,5 +245,35 @@ impl BridgeProcess {
             })
             .await;
         });
+    }
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::*;
+    use std::fs;
+    #[test]
+    fn recover_only_released_session_leases() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("private");
+        files::private_dir(&base).unwrap();
+        let live = SessionDir::create(&base, WORK).unwrap();
+        let file = live.path().join("live");
+        fs::write(&file, b"active").unwrap();
+        let unknown = base.join(format!("{WORK}{}", "a".repeat(24)));
+        files::private_dir(&unknown).unwrap();
+        fs::write(unknown.join("keep"), b"user").unwrap();
+        let name = format!("{WORK}{}", "b".repeat(24));
+        let stale = base.join(&name);
+        files::private_dir(&stale).unwrap();
+        files::private_dir(&stale.join("session")).unwrap();
+        fs::write(stale.join("session/partial"), b"fixture").unwrap();
+        fs::write(stale.join(".sps-temporary-v1"), name).unwrap();
+        recover_sessions(&base);
+        assert!(!stale.exists());
+        assert_eq!(fs::read(&file).unwrap(), b"active");
+        assert_eq!(fs::read(unknown.join("keep")).unwrap(), b"user");
+        drop(live);
+        assert!(!file.exists());
     }
 }

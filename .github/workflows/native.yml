@@ -59,13 +59,10 @@ jobs:
           path: test-plugins/
           if-no-files-found: error
           retention-days: 1
-      - name: Create a disposable macOS keychain
-        if: runner.os == 'macOS'
-        env:
-          SPS_CI_HOST: ${{ runner.environment }}
-        run: bash tests/native/ci-keychain.sh
       - name: Verify native credential persistence in two clean processes
         if: runner.os != 'Linux'
+        env:
+          SPS_CI_HOST: ${{ runner.environment }}
         run: node tests/native/credentials.mjs .
       - name: Verify real CLI and native service
         run: |
@@ -192,13 +189,9 @@ jobs:
         with:
           name: acceptance
           path: tests/
-      - name: Create a disposable macOS keychain
-        if: runner.os == 'macOS'
-        env:
-          SPS_CI_HOST: ${{ runner.environment }}
-        run: bash tests/native/ci-keychain.sh
       - name: Test installed CLI, clean data and browser
         env:
+          SPS_CI_HOST: ${{ runner.environment }}
           SPS_TEST_BROWSER: '1'
           SPS_CHROMIUM: '1'
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/qa-browser

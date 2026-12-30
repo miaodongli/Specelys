@@ -78,13 +78,9 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.source_run }}
           path: tests/
-      - name: Create a disposable macOS keychain
-        if: runner.os == 'macOS'
-        env:
-          SPS_CI_HOST: ${{ runner.environment }}
-        run: bash tests/native/ci-keychain.sh
       - name: Clean install from registry.npmjs.org with no checkout or cached SPS
         env:
+          SPS_CI_HOST: ${{ runner.environment }}
           SPS_TEST_BROWSER: '1'
           SPS_CHROMIUM: '1'
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/qa-browser

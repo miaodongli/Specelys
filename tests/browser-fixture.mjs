@@ -2,7 +2,8 @@
 import { DatabaseSync } from 'node:sqlite'
 import { observe, coreProcesses, crashFixtureServer } from './worker-observer.mjs'
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { once } from 'node:events'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:http'
@@ -44,6 +45,13 @@ assert(
 const local = process.env.SPS_TEST_TEMP || join(process.cwd(), '.sps-test')
 mkdirSync(local, { recursive: true, mode: 0o700 })
 const home = mkdtempSync(join(local, 'browser-'))
+if (process.platform === 'darwin' && process.env.GITHUB_ACTIONS === 'true') {
+  execFileSync('/bin/bash', [fileURLToPath(new URL('native/ci-keychain.sh', import.meta.url))], {
+    env: { ...process.env, HOME: home },
+    stdio: ['ignore', 'ignore', 'inherit'],
+    timeout: 20000,
+  })
+}
 // Optional synthetic library for local upgrade tests. Always copy into the disposable home.
 if (seed) {
   mkdirSync(join(home, '.specelys'), { recursive: true, mode: 0o700 })
