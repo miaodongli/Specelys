@@ -11,6 +11,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { app, lock, runtimeLock } from '../agent/platform/distribution.mjs'
 import { host, targets } from '../agent/platform/target.mjs'
 import { hashFile, verifyRuntime, verifyTree } from '../agent/platform/package.mjs'
+import { rustNotices } from './notices.mjs'
 import manifest from '../package.json' with {type:'json'}
 
 const [, , kind, location = 'dist'] = process.argv
@@ -58,6 +59,7 @@ function platform() {
     add('vendor/codex/'+name, 'vendor/codex/'+name,name!==lock.roles.metadata)
   for (const name of Object.keys(lock.licenses)) add('vendor/licenses/'+name)
   write('vendor/runtime-lock.json',json(lock))
+  write('RUST-NOTICES.txt',rustNotices())
   const binaries = {}
   for (const name of [host.backend,...(host.native ? ['sps-native.node'] : [])]) {
     add('bin/'+name,'bin/'+name,true)
@@ -90,10 +92,14 @@ function main() {
     if (file.isDirectory()) continue
     const key = (file.parentPath.slice(join(app,'web-dist').length+1) + '/' +file.name)
       .replaceAll('\\','/').replace(/^\//,'')
+    if (key==='THIRD-PARTY.md'){
+      add('WEB-NOTICES.md','web-dist/'+key)
+      continue
+    }
     assert(file.isFile() && /^(?:index\.html|(?:assets\/)?[\w.-]+\.(?:js|css|svg|woff2?|ttf|png))$/.test(key),key)
     add('web-dist/'+key)
   }
-  assert(names.has('web-dist/index.html'))
+  assert(names.has('web-dist/index.html') && names.has('WEB-NOTICES.md'))
   add('README.md')
   return {name:manifest.name,...common,description:manifest.description,
     type:'module',bin:manifest.bin,optionalDependencies,spsPlatforms}

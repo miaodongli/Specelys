@@ -3,6 +3,7 @@ import { defineConfig } from 'vite'
 export default defineConfig({
   build: {
     assetsInlineLimit: 0,
+    license: { fileName: 'THIRD-PARTY.md' },
     rolldownOptions: {
       output: {
         codeSplitting: {
