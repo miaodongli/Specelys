@@ -1,7 +1,7 @@
 use crate::error;
 use napi::bindgen_prelude::Buffer;
 use napi_derive::napi;
-use security_framework::passwords::{get_generic_password, set_generic_password};
+use security_framework::{base::Error as KeychainError, os::macos::keychain::SecKeychain};
 use std::{
     ffi::{CStr, CString},
     io,
@@ -80,13 +80,32 @@ pub fn wrapping_key(id: String, create: bool, random: Buffer) -> napi::Result<Bu
     if random.len() != 32 || id.len() != 64 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
         return Err(error(io::ErrorKind::InvalidInput.into()));
     }
-    let denied = || error(io::ErrorKind::PermissionDenied.into());
-    match get_generic_password(service, &id) {
-        Ok(key) if key.len() == 32 => Ok(Buffer::from(key)),
+    // Only use the current user's default keychain. Never search all
+    // configured keychains, update an item on a lookup error, or leave a
+    // headless HTTP request waiting indefinitely for an OS prompt. Denied
+    // access still fails; the caller can unlock the keychain and retry.
+    let failure = |op: &str, e: KeychainError| {
+        napi::Error::from_reason(format!("keychain {op} ({})", e.code()))
+    };
+    let _no_dialog =
+        if SecKeychain::user_interaction_allowed().map_err(|e| failure("interaction state", e))? {
+            Some(
+                SecKeychain::disable_user_interaction()
+                    .map_err(|e| failure("noninteractive access", e))?,
+            )
+        } else {
+            None
+        };
+    let store = SecKeychain::default().map_err(|e| failure("default", e))?;
+    match store.find_generic_password(service, &id) {
+        Ok((key, _)) if key.len() == 32 => Ok(Buffer::from(key.as_ref().to_vec())),
+        Ok(_) => Err(error(io::ErrorKind::InvalidData.into())),
         Err(e) if create && e.code() == -25300 => {
-            set_generic_password(service, &id, &random).map_err(|_| denied())?;
+            store
+                .add_generic_password(service, &id, &random)
+                .map_err(|e| failure("add", e))?;
             Ok(random)
         }
-        _ => Err(denied()),
+        Err(e) => Err(failure("lookup", e)),
     }
 }

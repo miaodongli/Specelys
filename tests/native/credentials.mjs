@@ -2,7 +2,7 @@
 // is used on macOS. The test never reads a pre-existing connection.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { randomUUID, randomBytes } from 'node:crypto'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -34,6 +34,24 @@ if (!mode) {
   const fixture = 'only-for-' + process.platform
   if (mode === 'save') {
     assert.equal(vault.readSecret(provider), undefined)
+    if (storage === 'keychain') {
+      const { native } = await import(pathToFileURL(join(root, 'agent/platform/native.mjs')))
+      const lease = native.lock(join(home, 'test.lock'))
+      lease.close()
+      console.log('Native lock passed')
+      const label = randomBytes(32).toString('hex')
+      assert.throws(
+        () => native.wrappingKey(label, false, randomBytes(32)),
+        /keychain lookup \(-25300\)/,
+      )
+      console.log('Keychain returned item not found')
+      const test = native.wrappingKey(label, true, randomBytes(32))
+      assert.equal(test.length, 32)
+      console.log('Keychain add passed')
+      assert(test.equals(native.wrappingKey(label, false, randomBytes(32))))
+      test.fill(0)
+      console.log('Keychain lookup passed')
+    }
     console.log('Sealing a synthetic record', storage)
     const secret = vault.seal(provider, storage, fixture)
     if (storage !== 'file') assert.notEqual(secret, fixture)
