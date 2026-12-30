@@ -200,10 +200,14 @@ pub fn start(plugin: &Path, work: &Path) -> io::Result<Process> {
         let mut result = PROCESS_INFORMATION::default();
         let executable = plugin.join("run.exe");
         let system = win::system_root()?;
+        // CreateProcessW resolves AppContainer storage using LOCALAPPDATA.
+        // This location is not an ACL grant; the child only gets its own profile.
+        let local = std::env::var_os("LOCALAPPDATA").ok_or(io::ErrorKind::NotFound)?;
         let env = win::wide(format!(
-            "HOME={0}\\home\0PATH={1}\\System32\0PYTHONDONTWRITEBYTECODE=1\0PYTHONUTF8=1\0SystemRoot={1}\0TEMP={0}\\tmp\0TMP={0}\\tmp\0USERPROFILE={0}\\home\0",
+            "HOME={0}\\home\0LOCALAPPDATA={2}\0PATH={1}\\System32\0PYTHONDONTWRITEBYTECODE=1\0PYTHONUTF8=1\0SystemRoot={1}\0TEMP={0}\\tmp\0TMP={0}\\tmp\0USERPROFILE={0}\\home\0",
             work.display(),
-            system.display()
+            system.display(),
+            Path::new(&local).display()
         ));
         let mut command = win::wide(format!("\"{}\"", executable.display()));
         win::check(CreateProcessW(

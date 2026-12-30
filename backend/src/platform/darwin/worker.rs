@@ -19,7 +19,10 @@ const PROFILE: &str = r#"(version 1)
 (deny default)
 (allow process-exec (literal (param "ENTRY")) (literal "/bin/sh") (subpath "/bin"))
 (allow process-fork)
-(deny process-info* (target others))
+(allow process-info* (target self))
+(allow mach-lookup (global-name "com.apple.system.logger") (global-name "com.apple.system.notification_center"))
+(allow file-read* (subpath "/private/var/db/dyld") (subpath "/private/var/db/timezone"))
+(allow file-read* (literal "/dev/zero"))
 (allow signal (target self))
 (allow sysctl-read)
 (allow file-read-metadata)
@@ -77,7 +80,11 @@ impl Workspace {
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(if cfg!(test) {
+                Stdio::inherit()
+            } else {
+                Stdio::null()
+            })
             .process_group(0);
         // SAFETY: setrlimit is async-signal-safe, no heap allocations in child.
         unsafe {
